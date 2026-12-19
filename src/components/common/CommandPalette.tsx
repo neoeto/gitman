@@ -48,11 +48,11 @@ export function CommandPalette() {
   return (
     <Show when={paletteOpen()}>
       <div
-        class="fixed inset-0 z-50 flex items-start justify-center bg-black/25 pt-[14vh] backdrop-blur-sm"
+        class="modal-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/25 pt-[14vh] backdrop-blur-sm"
         onClick={() => setPaletteOpen(false)}
       >
         <div
-          class="glass-float glass-refract-rim w-full max-w-lg rounded-2xl overflow-hidden"
+          class="modal-card glass-float glass-refract-rim w-full max-w-lg rounded-2xl overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           <div class="flex items-center gap-2 border-b px-3.5 py-2.5" style={{ "border-color": "var(--divider)" }}>

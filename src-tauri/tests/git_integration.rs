@@ -83,6 +83,9 @@ async fn end_to_end_worktree_conflict_history_and_reflog() {
     assert!(cc.base.contains("line2"));
     assert!(cc.ours.contains("main-change"));
     assert!(cc.theirs.contains("feat-change"));
+    assert_eq!(cc.ours_label, "main");
+    assert_eq!(cc.theirs_label, "feat/wt");
+    assert_eq!(cc.base_label, "Base");
 
     resolve_conflict(&runner, &repo, "app.txt", Some("line1\nresolved-both\nline3\n"), false).await.unwrap();
     commit(&runner, &repo, "merge resolved", false, false, true).await.unwrap();

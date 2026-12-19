@@ -8,7 +8,7 @@ export function ToastHost() {
       <For each={toasts()}>
         {(toast) => (
           <div
-            class="glass-float pointer-events-auto flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-[12.5px]"
+            class="glass-float toast-enter pointer-events-auto flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-[12.5px]"
             style={{
               "border-color":
                 toast.kind === "error"

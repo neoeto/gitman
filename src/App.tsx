@@ -16,12 +16,15 @@ import {
   activeRepoPath,
   activeView,
   attachSheen,
+  conflictMaximized,
   gitEnv,
   initApp,
   openPathAsTab,
   repoStatus,
   setActiveView,
   setCloneModalOpen,
+  setConflictMaximized,
+  sidebarCollapsed,
   t,
 } from "@/stores/appStore";
 import { TitleBar } from "@/components/layout/TitleBar";
@@ -68,10 +71,16 @@ export default function App() {
     return s.staged.length + s.unstaged.length + s.untracked.length + s.conflicted.length;
   };
 
+  const isConflictFullScreen = () =>
+    activeView() === "conflict" && conflictMaximized();
+
   const NavTab = (p: { view: MainView; label: string; icon: any; badge?: number; danger?: boolean }) => (
     <button
       class={`glass-pill-tab text-[12px] ${activeView() === p.view ? "active" : ""}`}
-      onClick={() => setActiveView(p.view)}
+      onClick={() => {
+        if (p.view !== "conflict") setConflictMaximized(false);
+        setActiveView(p.view);
+      }}
     >
       {p.icon}
       <span>{p.label}</span>
@@ -103,12 +112,18 @@ export default function App() {
       <TitleBar />
 
       <div class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar />
+        <div
+          class={`sidebar-shell flex h-full ${
+            sidebarCollapsed() || isConflictFullScreen() ? "collapsed" : ""
+          }`}
+        >
+          <Sidebar />
+        </div>
 
         <main class="flex min-w-0 flex-1 flex-col overflow-hidden">
           <Show when={!gitEnv()}>
             <div
-              class="glass-panel mx-2 mt-2 flex items-center gap-2 rounded-xl px-3.5 py-2 text-[12px]"
+              class="glass-panel banner-enter mx-2 mt-2 flex items-center gap-2 rounded-xl px-3.5 py-2 text-[12px]"
               style={{ background: "var(--danger-soft)", color: "var(--danger)" }}
             >
               <AlertTriangle size={15} />
@@ -116,7 +131,11 @@ export default function App() {
             </div>
           </Show>
 
-          <OperationBanner />
+          <div class={`collapse-v shrink-0 ${isConflictFullScreen() ? "collapsed" : ""}`}>
+            <div class="collapse-v-inner">
+              <OperationBanner />
+            </div>
+          </div>
 
           <Show
             when={activeRepoPath()}
@@ -167,40 +186,44 @@ export default function App() {
             }
           >
             {/* Segmented glass view switcher */}
-            <div class="flex shrink-0 items-center justify-between gap-2 px-2 pt-2">
-              <div class="glass-panel inline-flex items-center gap-0.5 rounded-full p-1">
-                <NavTab view="changes" label={t("changes")} icon={<FileDiff size={13} />} badge={pendingCount()} />
-                <NavTab view="history" label={t("history")} icon={<History size={13} />} />
-                <NavTab view="worktrees" label={t("worktrees")} icon={<Layers size={13} />} />
-                <NavTab view="reflog" label={t("reflog")} icon={<ScrollText size={13} />} />
-                <Show when={(repoStatus()?.conflicted.length ?? 0) > 0}>
-                  <NavTab
-                    view="conflict"
-                    label={t("conflicts")}
-                    icon={<AlertTriangle size={13} />}
-                    badge={repoStatus()?.conflicted.length}
-                    danger
-                  />
-                </Show>
+            <div class={`collapse-v shrink-0 ${isConflictFullScreen() ? "collapsed" : ""}`}>
+              <div class="collapse-v-inner">
+                <div class="flex shrink-0 items-center justify-between gap-2 px-2 pt-2">
+                  <div class="glass-panel inline-flex items-center gap-0.5 rounded-full p-1">
+                    <NavTab view="changes" label={t("changes")} icon={<FileDiff size={13} />} badge={pendingCount()} />
+                    <NavTab view="history" label={t("history")} icon={<History size={13} />} />
+                    <NavTab view="worktrees" label={t("worktrees")} icon={<Layers size={13} />} />
+                    <NavTab view="reflog" label={t("reflog")} icon={<ScrollText size={13} />} />
+                    <Show when={(repoStatus()?.conflicted.length ?? 0) > 0}>
+                      <NavTab
+                        view="conflict"
+                        label={t("conflicts")}
+                        icon={<AlertTriangle size={13} />}
+                        badge={repoStatus()?.conflicted.length}
+                        danger
+                      />
+                    </Show>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div class="min-h-0 flex-1 p-2 overflow-hidden">
+            <div class={`main-stage-wrap min-h-0 flex-1 overflow-hidden ${isConflictFullScreen() ? "p-1.5" : "p-2"}`}>
               <Switch>
                 <Match when={activeView() === "changes"}>
-                  <ChangesView />
+                  <div class="view-enter h-full"><ChangesView /></div>
                 </Match>
                 <Match when={activeView() === "history"}>
-                  <HistoryView />
+                  <div class="view-enter h-full"><HistoryView /></div>
                 </Match>
                 <Match when={activeView() === "worktrees"}>
-                  <WorktreeView />
+                  <div class="view-enter h-full"><WorktreeView /></div>
                 </Match>
                 <Match when={activeView() === "reflog"}>
-                  <ReflogView />
+                  <div class="view-enter h-full"><ReflogView /></div>
                 </Match>
                 <Match when={activeView() === "conflict"}>
-                  <ConflictView />
+                  <div class="view-enter h-full"><ConflictView /></div>
                 </Match>
               </Switch>
             </div>

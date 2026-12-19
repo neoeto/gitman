@@ -251,6 +251,9 @@ export interface ConflictContent {
   theirs: string;
   working: string;
   isBinary: boolean;
+  oursLabel: string;
+  theirsLabel: string;
+  baseLabel: string;
 }
 
 export interface RebaseStep {

@@ -79,6 +79,8 @@ export const [addWtModalOpen, setAddWtModalOpen] = createSignal(false);
 export const [rebaseModalOnto, setRebaseModalOnto] = createSignal<string | null>(null);
 export const [blameTarget, setBlameTarget] = createSignal<{ filePath: string; rev?: string | null } | null>(null);
 export const [activeConflictFile, setActiveConflictFile] = createSignal<string | null>(null);
+export const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
+export const [conflictMaximized, setConflictMaximized] = createSignal(false);
 
 let toastSeq = 1;
 export function notify(
@@ -190,12 +192,24 @@ export async function initApp() {
       } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
         setSettingsOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        setSidebarCollapsed((v) => !v);
       } else if (e.key === "Escape") {
+        const hadModal =
+          paletteOpen() ||
+          settingsOpen() ||
+          cloneModalOpen() ||
+          addWtModalOpen() ||
+          rebaseModalOnto() !== null;
         setPaletteOpen(false);
         setSettingsOpen(false);
         setCloneModalOpen(false);
         setAddWtModalOpen(false);
         setRebaseModalOnto(null);
+        if (!hadModal && conflictMaximized()) {
+          setConflictMaximized(false);
+        }
       }
     });
 

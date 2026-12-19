@@ -30,10 +30,10 @@ export function SettingsModal() {
   return (
     <Show when={settingsOpen()}>
       <div
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
+        class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
         onClick={() => setSettingsOpen(false)}
       >
-        <div class="glass-float w-full max-w-lg rounded-2xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div class="modal-card glass-float w-full max-w-lg rounded-2xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
           <div class="flex items-center justify-between">
             <h3 class="flex items-center gap-2 text-[15px] font-semibold">
               <Sparkles size={16} style={{ color: "var(--accent)" }} />

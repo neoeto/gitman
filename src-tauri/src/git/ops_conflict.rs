@@ -117,6 +117,106 @@ pub struct ConflictContent {
     pub theirs: String,
     pub working: String,
     pub is_binary: bool,
+    pub ours_label: String,
+    pub theirs_label: String,
+    pub base_label: String,
+}
+
+fn short_oid(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() > 7 {
+        trimmed[..7].to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn extract_merge_source(merge_msg: Option<&str>) -> Option<String> {
+    let first_line = merge_msg?.lines().next()?.trim();
+    // Common git merge messages:
+    // "Merge branch 'feat/foo'"
+    // "Merge remote-tracking branch 'origin/main'"
+    // "Merge commit 'abcdef1'"
+    // "Merge tag 'v1.0'"
+    if let Some(start) = first_line.find('\'') {
+        if let Some(end) = first_line[start + 1..].find('\'') {
+            let name = first_line[start + 1..start + 1 + end].trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
+async fn resolve_conflict_labels(
+    runner: &GitRunner,
+    repo_path: &Path,
+) -> (String, String, String) {
+    let op = detect_operation_state(repo_path);
+    let current_branch = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec!["branch".into(), "--show-current".into()],
+            allow_nonzero: true,
+            non_interactive: true,
+            ..Default::default()
+        })
+        .await
+        .ok()
+        .and_then(|o| {
+            let s = o.stdout_str().trim().to_string();
+            if o.code == 0 && !s.is_empty() {
+                Some(s)
+            } else {
+                None
+            }
+        });
+
+    let git_dir = inspect_repo_dirs(repo_path).ok().map(|d| d.git_dir);
+    let read_git_file = |name: &str| {
+        git_dir
+            .as_ref()
+            .and_then(|gd| std::fs::read_to_string(gd.join(name)).ok())
+    };
+
+    match op.kind.as_str() {
+        "rebase" => {
+            let ours = current_branch
+                .map(|b| format!("HEAD ({b})"))
+                .unwrap_or_else(|| "onto / HEAD".to_string());
+            let theirs = op
+                .head_name
+                .or_else(|| read_git_file("REBASE_HEAD").map(|s| short_oid(&s)))
+                .unwrap_or_else(|| "replaying".to_string());
+            (ours, theirs, "Base".to_string())
+        }
+        "merge" => {
+            let ours = current_branch.unwrap_or_else(|| "HEAD".to_string());
+            let theirs = extract_merge_source(op.message.as_deref())
+                .or_else(|| read_git_file("MERGE_HEAD").map(|s| short_oid(&s)))
+                .unwrap_or_else(|| "Incoming".to_string());
+            (ours, theirs, "Base".to_string())
+        }
+        "cherry-pick" => {
+            let ours = current_branch.unwrap_or_else(|| "HEAD".to_string());
+            let theirs = read_git_file("CHERRY_PICK_HEAD")
+                .map(|s| format!("cherry-pick {}", short_oid(&s)))
+                .unwrap_or_else(|| "cherry-pick".to_string());
+            (ours, theirs, "Base".to_string())
+        }
+        "revert" => {
+            let ours = current_branch.unwrap_or_else(|| "HEAD".to_string());
+            let theirs = read_git_file("REVERT_HEAD")
+                .map(|s| format!("revert {}", short_oid(&s)))
+                .unwrap_or_else(|| "revert".to_string());
+            (ours, theirs, "Base".to_string())
+        }
+        _ => {
+            let ours = current_branch.unwrap_or_else(|| "HEAD".to_string());
+            (ours, "Incoming".to_string(), "Base".to_string())
+        }
+    }
 }
 
 pub async fn get_conflict_content(
@@ -172,6 +272,7 @@ pub async fn get_conflict_content(
     let (has_base, b_bin, base) = read_stage(1).await;
     let (has_ours, o_bin, ours) = read_stage(2).await;
     let (has_theirs, t_bin, theirs) = read_stage(3).await;
+    let (ours_label, theirs_label, base_label) = resolve_conflict_labels(runner, repo_path).await;
 
     let full_path = repo_path.join(file_path);
     let working_bytes = std::fs::read(&full_path).unwrap_or_default();
@@ -189,6 +290,9 @@ pub async fn get_conflict_content(
         theirs,
         working,
         is_binary: b_bin || o_bin || t_bin || w_bin,
+        ours_label,
+        theirs_label,
+        base_label,
     })
 }
 

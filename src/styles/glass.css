@@ -37,6 +37,54 @@
   --diff-hunk-bg: rgba(2, 132, 199, 0.09);
   --diff-hunk-text: #0369a1;
 
+  /* 3-way conflict resolution semantics (IntelliJ IDEA-inspired, light) */
+  --conflict-bg: rgba(239, 68, 68, 0.14);
+  --conflict-bg-active: rgba(239, 68, 68, 0.23);
+  --conflict-border: rgba(220, 38, 38, 0.55);
+  --conflict-solid: #dc2626;
+  --conflict-ribbon: rgba(239, 68, 68, 0.24);
+  --conflict-ribbon-active: rgba(239, 68, 68, 0.42);
+  --ours-bg: rgba(2, 132, 199, 0.13);
+  --ours-bg-active: rgba(2, 132, 199, 0.21);
+  --ours-border: rgba(2, 132, 199, 0.48);
+  --ours-solid: #0284c7;
+  --ours-ribbon: rgba(2, 132, 199, 0.2);
+  --ours-ribbon-active: rgba(2, 132, 199, 0.36);
+  --theirs-bg: rgba(124, 58, 237, 0.13);
+  --theirs-bg-active: rgba(124, 58, 237, 0.21);
+  --theirs-border: rgba(124, 58, 237, 0.48);
+  --theirs-solid: #7c3aed;
+  --theirs-ribbon: rgba(124, 58, 237, 0.2);
+  --theirs-ribbon-active: rgba(124, 58, 237, 0.36);
+  --resolved-bg: rgba(22, 163, 74, 0.12);
+  --resolved-border: rgba(22, 163, 74, 0.45);
+  --resolved-solid: #16a34a;
+  --resolved-ribbon: rgba(22, 163, 74, 0.18);
+  --manual-bg: rgba(217, 119, 6, 0.13);
+  --manual-border: rgba(217, 119, 6, 0.48);
+  --manual-solid: #d97706;
+  --ignored-bg: rgba(100, 116, 139, 0.08);
+  --ignored-solid: #64748b;
+  --ignored-ribbon: rgba(100, 116, 139, 0.12);
+  --intraline-conflict: rgba(220, 38, 38, 0.28);
+  --intraline-ours: rgba(2, 132, 199, 0.26);
+  --intraline-theirs: rgba(124, 58, 237, 0.26);
+
+  /* CodeMirror syntax highlighting (IntelliJ Light inspired) */
+  --syn-keyword: #0033b3;
+  --syn-atom: #1750eb;
+  --syn-number: #1750eb;
+  --syn-string: #067d17;
+  --syn-regexp: #264eff;
+  --syn-def: #00627a;
+  --syn-var: #0f172a;
+  --syn-type: #00627a;
+  --syn-class: #00627a;
+  --syn-func: #00627a;
+  --syn-prop: #871094;
+  --syn-comment: #8c8c8c;
+  --syn-meta: #9e880d;
+
   --scrollbar-thumb: rgba(15, 23, 42, 0.18);
   --scrollbar-thumb-hover: rgba(15, 23, 42, 0.34);
 
@@ -103,6 +151,54 @@
   --diff-del-text: #fecaca;
   --diff-hunk-bg: rgba(56, 189, 248, 0.11);
   --diff-hunk-text: #7dd3fc;
+
+  /* 3-way conflict resolution semantics (IntelliJ IDEA-inspired, dark) */
+  --conflict-bg: rgba(248, 113, 113, 0.17);
+  --conflict-bg-active: rgba(248, 113, 113, 0.27);
+  --conflict-border: rgba(248, 113, 113, 0.6);
+  --conflict-solid: #f87171;
+  --conflict-ribbon: rgba(248, 113, 113, 0.24);
+  --conflict-ribbon-active: rgba(248, 113, 113, 0.44);
+  --ours-bg: rgba(56, 189, 248, 0.15);
+  --ours-bg-active: rgba(56, 189, 248, 0.24);
+  --ours-border: rgba(56, 189, 248, 0.52);
+  --ours-solid: #38bdf8;
+  --ours-ribbon: rgba(56, 189, 248, 0.22);
+  --ours-ribbon-active: rgba(56, 189, 248, 0.38);
+  --theirs-bg: rgba(192, 132, 252, 0.15);
+  --theirs-bg-active: rgba(192, 132, 252, 0.24);
+  --theirs-border: rgba(192, 132, 252, 0.52);
+  --theirs-solid: #c084fc;
+  --theirs-ribbon: rgba(192, 132, 252, 0.22);
+  --theirs-ribbon-active: rgba(192, 132, 252, 0.38);
+  --resolved-bg: rgba(74, 222, 128, 0.13);
+  --resolved-border: rgba(74, 222, 128, 0.48);
+  --resolved-solid: #4ade80;
+  --resolved-ribbon: rgba(74, 222, 128, 0.18);
+  --manual-bg: rgba(251, 191, 36, 0.15);
+  --manual-border: rgba(251, 191, 36, 0.5);
+  --manual-solid: #fbbf24;
+  --ignored-bg: rgba(148, 163, 184, 0.08);
+  --ignored-solid: #94a3b8;
+  --ignored-ribbon: rgba(148, 163, 184, 0.12);
+  --intraline-conflict: rgba(248, 113, 113, 0.34);
+  --intraline-ours: rgba(56, 189, 248, 0.32);
+  --intraline-theirs: rgba(192, 132, 252, 0.32);
+
+  /* CodeMirror syntax highlighting (IntelliJ Darcula / Islands Dark inspired) */
+  --syn-keyword: #cf8e6d;
+  --syn-atom: #cf8e6d;
+  --syn-number: #2aacb8;
+  --syn-string: #6aab73;
+  --syn-regexp: #42c3d4;
+  --syn-def: #56a8f5;
+  --syn-var: #bcbec4;
+  --syn-type: #57aaf7;
+  --syn-class: #57aaf7;
+  --syn-func: #56a8f5;
+  --syn-prop: #c77dbb;
+  --syn-comment: #7a7e85;
+  --syn-meta: #b3ae60;
 
   --scrollbar-thumb: rgba(241, 245, 249, 0.2);
   --scrollbar-thumb-hover: rgba(241, 245, 249, 0.38);
@@ -432,4 +528,218 @@
   box-shadow:
     inset 0 1px 0.5px var(--glass-highlight-top),
     0 2px 10px rgba(15, 23, 42, 0.1);
+}
+
+/* ============================================================
+ * Liquid Motion System (smooth panel, maximize, modal & toast animations)
+ * ============================================================ */
+:root {
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-panel: 260ms;
+  --dur-fast: 180ms;
+}
+
+/* Horizontal collapsible shells (App Sidebar & Conflict File List) */
+.sidebar-shell {
+  width: 260px;
+  flex-shrink: 0;
+  overflow: hidden;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  will-change: width, opacity, transform;
+  transition:
+    width var(--dur-panel) var(--ease-spring),
+    opacity var(--dur-fast) ease,
+    transform var(--dur-panel) var(--ease-spring);
+}
+
+.sidebar-shell.collapsed {
+  width: 0;
+  opacity: 0;
+  transform: translate3d(-18px, 0, 0);
+  pointer-events: none;
+}
+
+.conflict-filelist-shell {
+  width: 228px;
+  flex-shrink: 0;
+  overflow: hidden;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  will-change: width, opacity, transform;
+  transition:
+    width var(--dur-panel) var(--ease-spring),
+    opacity var(--dur-fast) ease,
+    transform var(--dur-panel) var(--ease-spring);
+}
+
+.conflict-filelist-shell.collapsed {
+  width: 0;
+  opacity: 0;
+  transform: translate3d(-14px, 0, 0);
+  pointer-events: none;
+}
+
+/* Vertical smooth collapse via CSS Grid rows (0fr <-> 1fr) */
+.collapse-v {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    grid-template-rows var(--dur-panel) var(--ease-spring),
+    opacity var(--dur-fast) ease,
+    transform var(--dur-panel) var(--ease-spring);
+}
+
+.collapse-v.collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  pointer-events: none;
+}
+
+.collapse-v-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Collapsible bottom drawer (Base ancestor pane) */
+.drawer-bottom-shell {
+  height: 24%;
+  min-height: 130px;
+  opacity: 1;
+  overflow: hidden;
+  transition:
+    height var(--dur-panel) var(--ease-spring),
+    min-height var(--dur-panel) var(--ease-spring),
+    opacity var(--dur-fast) ease;
+}
+
+.drawer-bottom-shell.collapsed {
+  height: 0 !important;
+  min-height: 0 !important;
+  opacity: 0;
+  border-top-width: 0 !important;
+  pointer-events: none;
+}
+
+/* Rotating accordion chevrons */
+.chevron-rot {
+  transition: transform 200ms var(--ease-spring);
+}
+
+.chevron-rot.open {
+  transform: rotate(90deg);
+}
+
+/* Main view container padding & subtle entrance */
+.main-stage-wrap {
+  transition: padding var(--dur-panel) var(--ease-spring);
+}
+
+.view-enter {
+  animation: viewEnter 210ms var(--ease-spring) both;
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Floating modals & command palette */
+.modal-backdrop {
+  animation: modalBackdropIn 180ms ease-out both;
+}
+
+.modal-card {
+  animation: modalCardIn 220ms var(--ease-pop) both;
+}
+
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalCardIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Toasts & banners */
+.toast-enter {
+  animation: toastSlideIn 240ms var(--ease-pop) both;
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, 8px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.banner-enter {
+  animation: bannerSlideDown 220ms var(--ease-spring) both;
+}
+
+@keyframes bannerSlideDown {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Conflict workbench elevation pulse on maximize */
+.conflict-workbench {
+  transition:
+    box-shadow var(--dur-panel) var(--ease-spring),
+    border-radius var(--dur-panel) var(--ease-spring);
+}
+
+.conflict-workbench.maximized {
+  box-shadow: var(--glass-shadow-float);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-shell,
+  .conflict-filelist-shell,
+  .collapse-v,
+  .drawer-bottom-shell,
+  .chevron-rot,
+  .main-stage-wrap,
+  .conflict-workbench {
+    transition-duration: 0.01ms !important;
+  }
+  .view-enter,
+  .modal-backdrop,
+  .modal-card,
+  .toast-enter,
+  .banner-enter {
+    animation-duration: 0.01ms !important;
+  }
 }

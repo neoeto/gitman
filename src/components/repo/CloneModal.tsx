@@ -33,8 +33,8 @@ export function CloneModal() {
 
   return (
     <Show when={cloneModalOpen()}>
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
-        <div class="glass-float w-full max-w-md rounded-2xl p-4 space-y-3">
+      <div class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
+        <div class="modal-card glass-float w-full max-w-md rounded-2xl p-4 space-y-3">
           <div class="flex items-center justify-between">
             <h3 class="flex items-center gap-2 text-[14.5px] font-semibold">
               <Cloud size={15} style={{ color: "var(--accent)" }} />

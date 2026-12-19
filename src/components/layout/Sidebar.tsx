@@ -1,7 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import {
   Archive,
-  ChevronDown,
   ChevronRight,
   Cloud,
   FolderGit2,
@@ -11,6 +10,7 @@ import {
   Globe,
   Layers,
   Lock,
+  PanelLeftClose,
   Plus,
   Star,
   Tag,
@@ -33,6 +33,7 @@ import {
   setCloneModalOpen,
   setHistoryScope,
   setRebaseModalOnto,
+  setSidebarCollapsed,
   stashes,
   t,
   worktrees,
@@ -152,6 +153,13 @@ export function Sidebar() {
         <button class="glass-btn !py-1 !px-2 text-[11.5px]" onClick={() => setCloneModalOpen(true)} title={t("cloneRepo")}>
           <Cloud size={12} />
         </button>
+        <button
+          class="glass-btn !py-1 !px-1.5 text-[11.5px]"
+          onClick={() => setSidebarCollapsed(true)}
+          title={`${t("toggleSidebar")} (⌘\\)`}
+        >
+          <PanelLeftClose size={12} />
+        </button>
       </div>
 
       <div class="flex-1 overflow-y-auto px-1.5 py-2 space-y-2">
@@ -159,36 +167,38 @@ export function Sidebar() {
         <div>
           <button class={sectionBtnClass} onClick={() => setOpenRepos((v) => !v)}>
             <span class="flex items-center gap-1">
-              {openRepos() ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <ChevronRight size={12} class={`chevron-rot ${openRepos() ? "open" : ""}`} />
               {t("repos")} ({repos().length})
             </span>
           </button>
-          <Show when={openRepos()}>
-            <div class="mt-0.5 space-y-0.5">
-              <For each={repos()}>
-                {(repo) => {
-                  const isActive = () => activeRepoPath() === repo.path;
-                  return (
-                    <div
-                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer transition-colors"
-                      style={{
-                        background: isActive() ? "var(--accent-soft)" : undefined,
-                        color: isActive() ? "var(--accent)" : "var(--text-primary)",
-                      }}
-                      onClick={() => void openPathAsTab(repo.path)}
-                      title={repo.path}
-                    >
-                      <FolderGit2 size={13} class="shrink-0 opacity-80" />
-                      <span class="truncate flex-1">{repo.name}</span>
-                      <Show when={repo.favorite}>
-                        <Star size={11} style={{ color: "var(--warning)" }} />
-                      </Show>
-                    </div>
-                  );
-                }}
-              </For>
+          <div class={`collapse-v ${openRepos() ? "" : "collapsed"}`}>
+            <div class="collapse-v-inner">
+              <div class="mt-0.5 space-y-0.5">
+                <For each={repos()}>
+                  {(repo) => {
+                    const isActive = () => activeRepoPath() === repo.path;
+                    return (
+                      <div
+                        class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer transition-colors"
+                        style={{
+                          background: isActive() ? "var(--accent-soft)" : undefined,
+                          color: isActive() ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                        onClick={() => void openPathAsTab(repo.path)}
+                        title={repo.path}
+                      >
+                        <FolderGit2 size={13} class="shrink-0 opacity-80" />
+                        <span class="truncate flex-1">{repo.name}</span>
+                        <Show when={repo.favorite}>
+                          <Star size={11} style={{ color: "var(--warning)" }} />
+                        </Show>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
             </div>
-          </Show>
+          </div>
         </div>
 
         <Show when={activeRepoPath()}>
@@ -196,7 +206,7 @@ export function Sidebar() {
           <div>
             <div class={sectionBtnClass} onClick={() => setOpenWt((v) => !v)}>
               <span class="flex items-center gap-1">
-                {openWt() ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <ChevronRight size={12} class={`chevron-rot ${openWt() ? "open" : ""}`} />
                 {t("worktrees")} ({worktrees().length})
               </span>
               <button
@@ -210,56 +220,58 @@ export function Sidebar() {
                 <Plus size={12} />
               </button>
             </div>
-            <Show when={openWt()}>
-              <div class="mt-0.5 space-y-0.5">
-                <For each={worktrees()}>
-                  {(wt) => {
-                    const label = wt.path.split(/[\\/]/).filter(Boolean).pop() || wt.path;
-                    const active = () => activeRepoPath() === wt.path;
-                    return (
-                      <div
-                        class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
-                        style={{
-                          background: active() ? "var(--purple-soft)" : undefined,
-                          color: active() ? "var(--purple)" : "var(--text-primary)",
-                        }}
-                        onClick={() => void openPathAsTab(wt.path, !wt.isMain)}
-                        title={wt.path}
-                      >
-                        <Layers size={12} class="shrink-0" style={{ color: "var(--purple)" }} />
-                        <div class="min-w-0 flex-1">
-                          <div class="truncate font-medium">{label}</div>
-                          <div class="truncate text-[10.5px] opacity-65">
-                            {wt.branch || wt.headOid.slice(0, 7)}
+            <div class={`collapse-v ${openWt() ? "" : "collapsed"}`}>
+              <div class="collapse-v-inner">
+                <div class="mt-0.5 space-y-0.5">
+                  <For each={worktrees()}>
+                    {(wt) => {
+                      const label = wt.path.split(/[\\/]/).filter(Boolean).pop() || wt.path;
+                      const active = () => activeRepoPath() === wt.path;
+                      return (
+                        <div
+                          class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                          style={{
+                            background: active() ? "var(--purple-soft)" : undefined,
+                            color: active() ? "var(--purple)" : "var(--text-primary)",
+                          }}
+                          onClick={() => void openPathAsTab(wt.path, !wt.isMain)}
+                          title={wt.path}
+                        >
+                          <Layers size={12} class="shrink-0" style={{ color: "var(--purple)" }} />
+                          <div class="min-w-0 flex-1">
+                            <div class="truncate font-medium">{label}</div>
+                            <div class="truncate text-[10.5px] opacity-65">
+                              {wt.branch || wt.headOid.slice(0, 7)}
+                            </div>
                           </div>
+                          <Show when={wt.locked}>
+                            <Lock size={11} style={{ color: "var(--warning)" }} />
+                          </Show>
+                          <Show when={wt.conflictCount > 0}>
+                            <span class="h-2 w-2 rounded-full" style={{ background: "var(--danger)" }} />
+                          </Show>
+                          <Show when={wt.conflictCount === 0 && wt.dirtyCount > 0}>
+                            <span
+                              class="rounded px-1 text-[10px]"
+                              style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
+                            >
+                              {wt.dirtyCount}
+                            </span>
+                          </Show>
                         </div>
-                        <Show when={wt.locked}>
-                          <Lock size={11} style={{ color: "var(--warning)" }} />
-                        </Show>
-                        <Show when={wt.conflictCount > 0}>
-                          <span class="h-2 w-2 rounded-full" style={{ background: "var(--danger)" }} />
-                        </Show>
-                        <Show when={wt.conflictCount === 0 && wt.dirtyCount > 0}>
-                          <span
-                            class="rounded px-1 text-[10px]"
-                            style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
-                          >
-                            {wt.dirtyCount}
-                          </span>
-                        </Show>
-                      </div>
-                    );
-                  }}
-                </For>
+                      );
+                    }}
+                  </For>
+                </div>
               </div>
-            </Show>
+            </div>
           </div>
 
           {/* Local Branches */}
           <div>
             <div class={sectionBtnClass} onClick={() => setOpenLocal((v) => !v)}>
               <span class="flex items-center gap-1">
-                {openLocal() ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <ChevronRight size={12} class={`chevron-rot ${openLocal() ? "open" : ""}`} />
                 {t("localBranches")} ({localRefs().length})
               </span>
               <button
@@ -274,123 +286,127 @@ export function Sidebar() {
                 <Plus size={12} />
               </button>
             </div>
-            <Show when={openLocal()}>
-              <div class="mt-0.5 space-y-0.5">
-                <Show when={newBranchName() !== null}>
-                  <div class="flex items-center gap-1 px-1 py-1">
-                    <input
-                      class="glass-input flex-1 !py-1 !px-2 text-[11.5px]"
-                      placeholder="feature/..."
-                      value={newBranchName() ?? ""}
-                      onInput={(e) => setNewBranchName(e.currentTarget.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void handleCreateBranch();
-                        if (e.key === "Escape") setNewBranchName(null);
-                      }}
-                      autofocus
-                    />
-                  </div>
-                </Show>
-                <For each={localRefs()}>
-                  {(r) => (
-                    <div
-                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
-                      style={{
-                        background: r.isHead ? "var(--accent-soft)" : undefined,
-                        color: r.isHead ? "var(--accent)" : "var(--text-primary)",
-                      }}
-                      onClick={() => {
-                        setHistoryScope(r.name);
-                        setActiveView("history");
-                      }}
-                      onDblClick={() => void handleCheckout(r)}
-                      title={r.checkedOutIn ? `Checked out in: ${r.checkedOutIn}` : r.summary}
-                    >
-                      <GitBranch size={12} class="shrink-0 opacity-75" />
-                      <span class="truncate flex-1">{r.name}</span>
-                      <Show when={r.checkedOutIn && !r.isHead}>
-                        <span title={r.checkedOutIn!} class="flex items-center">
-                          <Layers size={10} style={{ color: "var(--purple)" }} />
-                        </span>
-                      </Show>
-                      <Show when={r.ahead > 0 || r.behind > 0}>
-                        <span class="text-[10px] opacity-70 font-mono">
-                          {r.ahead > 0 ? `↑${r.ahead}` : ""}
-                          {r.behind > 0 ? `↓${r.behind}` : ""}
-                        </span>
-                      </Show>
-                      <Show when={!r.isHead}>
-                        <div class="hidden group-hover:flex items-center gap-0.5">
-                          <button
-                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-                            title={`Merge ${r.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleMerge(r);
-                            }}
-                          >
-                            <GitMerge size={11} />
-                          </button>
-                          <button
-                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--purple)]"
-                            title={t("interactiveRebase")}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRebaseModalOnto(r.name);
-                            }}
-                          >
-                            <Layers size={11} />
-                          </button>
-                          <button
-                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--danger)]"
-                            title="Delete branch"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleDeleteBranch(r, false);
-                            }}
-                          >
-                            <Trash2 size={11} />
-                          </button>
-                        </div>
-                      </Show>
+            <div class={`collapse-v ${openLocal() ? "" : "collapsed"}`}>
+              <div class="collapse-v-inner">
+                <div class="mt-0.5 space-y-0.5">
+                  <Show when={newBranchName() !== null}>
+                    <div class="flex items-center gap-1 px-1 py-1">
+                      <input
+                        class="glass-input flex-1 !py-1 !px-2 text-[11.5px]"
+                        placeholder="feature/..."
+                        value={newBranchName() ?? ""}
+                        onInput={(e) => setNewBranchName(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleCreateBranch();
+                          if (e.key === "Escape") setNewBranchName(null);
+                        }}
+                        autofocus
+                      />
                     </div>
-                  )}
-                </For>
+                  </Show>
+                  <For each={localRefs()}>
+                    {(r) => (
+                      <div
+                        class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                        style={{
+                          background: r.isHead ? "var(--accent-soft)" : undefined,
+                          color: r.isHead ? "var(--accent)" : "var(--text-primary)",
+                        }}
+                        onClick={() => {
+                          setHistoryScope(r.name);
+                          setActiveView("history");
+                        }}
+                        onDblClick={() => void handleCheckout(r)}
+                        title={r.checkedOutIn ? `Checked out in: ${r.checkedOutIn}` : r.summary}
+                      >
+                        <GitBranch size={12} class="shrink-0 opacity-75" />
+                        <span class="truncate flex-1">{r.name}</span>
+                        <Show when={r.checkedOutIn && !r.isHead}>
+                          <span title={r.checkedOutIn!} class="flex items-center">
+                            <Layers size={10} style={{ color: "var(--purple)" }} />
+                          </span>
+                        </Show>
+                        <Show when={r.ahead > 0 || r.behind > 0}>
+                          <span class="text-[10px] opacity-70 font-mono">
+                            {r.ahead > 0 ? `↑${r.ahead}` : ""}
+                            {r.behind > 0 ? `↓${r.behind}` : ""}
+                          </span>
+                        </Show>
+                        <Show when={!r.isHead}>
+                          <div class="hidden group-hover:flex items-center gap-0.5">
+                            <button
+                              class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                              title={`Merge ${r.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleMerge(r);
+                              }}
+                            >
+                              <GitMerge size={11} />
+                            </button>
+                            <button
+                              class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--purple)]"
+                              title={t("interactiveRebase")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRebaseModalOnto(r.name);
+                              }}
+                            >
+                              <Layers size={11} />
+                            </button>
+                            <button
+                              class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--danger)]"
+                              title="Delete branch"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteBranch(r, false);
+                              }}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
               </div>
-            </Show>
+            </div>
           </div>
 
           {/* Remote Branches */}
           <div>
             <button class={sectionBtnClass} onClick={() => setOpenRemote((v) => !v)}>
               <span class="flex items-center gap-1">
-                {openRemote() ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <ChevronRight size={12} class={`chevron-rot ${openRemote() ? "open" : ""}`} />
                 {t("remoteBranches")} ({remoteRefs().length})
               </span>
             </button>
-            <Show when={openRemote()}>
-              <div class="mt-0.5 space-y-0.5">
-                <For each={remoteRefs()}>
-                  {(r) => (
-                    <div
-                      class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
-                      onDblClick={() => void handleCheckout(r)}
-                      title="Double-click to track & checkout"
-                    >
-                      <Globe size={12} class="shrink-0 opacity-65" />
-                      <span class="truncate flex-1">{r.name}</span>
-                    </div>
-                  )}
-                </For>
+            <div class={`collapse-v ${openRemote() ? "" : "collapsed"}`}>
+              <div class="collapse-v-inner">
+                <div class="mt-0.5 space-y-0.5">
+                  <For each={remoteRefs()}>
+                    {(r) => (
+                      <div
+                        class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                        onDblClick={() => void handleCheckout(r)}
+                        title="Double-click to track & checkout"
+                      >
+                        <Globe size={12} class="shrink-0 opacity-65" />
+                        <span class="truncate flex-1">{r.name}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
               </div>
-            </Show>
+            </div>
           </div>
 
           {/* Tags */}
           <div>
             <div class={sectionBtnClass} onClick={() => setOpenTags((v) => !v)}>
               <span class="flex items-center gap-1">
-                {openTags() ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <ChevronRight size={12} class={`chevron-rot ${openTags() ? "open" : ""}`} />
                 {t("tags")} ({tagRefs().length})
               </span>
               <button
@@ -405,51 +421,53 @@ export function Sidebar() {
                 <Plus size={12} />
               </button>
             </div>
-            <Show when={openTags()}>
-              <div class="mt-0.5 space-y-0.5">
-                <Show when={newTagName() !== null}>
-                  <div class="px-1 py-1">
-                    <input
-                      class="glass-input w-full !py-1 !px-2 text-[11.5px]"
-                      placeholder="v1.0.0"
-                      value={newTagName() ?? ""}
-                      onInput={(e) => setNewTagName(e.currentTarget.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void handleCreateTag();
-                        if (e.key === "Escape") setNewTagName(null);
-                      }}
-                      autofocus
-                    />
-                  </div>
-                </Show>
-                <For each={tagRefs()}>
-                  {(r) => (
-                    <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] hover:bg-black/5 dark:hover:bg-white/5">
-                      <Tag size={12} class="shrink-0 opacity-70" style={{ color: "var(--warning)" }} />
-                      <span class="truncate flex-1">{r.name}</span>
-                      <button
-                        class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          await ipc.deleteTag(p, r.name).catch(handleError);
-                          await refreshAllActiveRepo();
+            <div class={`collapse-v ${openTags() ? "" : "collapsed"}`}>
+              <div class="collapse-v-inner">
+                <div class="mt-0.5 space-y-0.5">
+                  <Show when={newTagName() !== null}>
+                    <div class="px-1 py-1">
+                      <input
+                        class="glass-input w-full !py-1 !px-2 text-[11.5px]"
+                        placeholder="v1.0.0"
+                        value={newTagName() ?? ""}
+                        onInput={(e) => setNewTagName(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleCreateTag();
+                          if (e.key === "Escape") setNewTagName(null);
                         }}
-                      >
-                        <Trash2 size={11} />
-                      </button>
+                        autofocus
+                      />
                     </div>
-                  )}
-                </For>
+                  </Show>
+                  <For each={tagRefs()}>
+                    {(r) => (
+                      <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] hover:bg-black/5 dark:hover:bg-white/5">
+                        <Tag size={12} class="shrink-0 opacity-70" style={{ color: "var(--warning)" }} />
+                        <span class="truncate flex-1">{r.name}</span>
+                        <button
+                          class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10"
+                          onClick={async () => {
+                            const p = activeRepoPath();
+                            if (!p) return;
+                            await ipc.deleteTag(p, r.name).catch(handleError);
+                            await refreshAllActiveRepo();
+                          }}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </div>
               </div>
-            </Show>
+            </div>
           </div>
 
           {/* Stashes */}
           <div>
             <div class={sectionBtnClass} onClick={() => setOpenStashes((v) => !v)}>
               <span class="flex items-center gap-1">
-                {openStashes() ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <ChevronRight size={12} class={`chevron-rot ${openStashes() ? "open" : ""}`} />
                 {t("stashes")} ({stashes().length})
               </span>
               <button
@@ -464,81 +482,85 @@ export function Sidebar() {
                 <Plus size={12} />
               </button>
             </div>
-            <Show when={openStashes()}>
-              <div class="mt-0.5 space-y-0.5">
-                <Show when={newStashMsg() !== null}>
-                  <div class="px-1 py-1">
-                    <input
-                      class="glass-input w-full !py-1 !px-2 text-[11.5px]"
-                      placeholder="Stash message (Enter)"
-                      value={newStashMsg() ?? ""}
-                      onInput={(e) => setNewStashMsg(e.currentTarget.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void handleSaveStash();
-                        if (e.key === "Escape") setNewStashMsg(null);
-                      }}
-                      autofocus
-                    />
-                  </div>
-                </Show>
-                <For each={stashes()}>
-                  {(st) => (
-                    <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] hover:bg-black/5 dark:hover:bg-white/5">
-                      <Archive size={12} class="shrink-0 opacity-70" />
-                      <span class="truncate flex-1" title={st.message}>
-                        {st.refName}: {st.message}
-                      </span>
-                      <button
-                        class="hidden group-hover:inline text-[10px] px-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          await ipc.applyStash(p, st.refName, true).catch(handleError);
-                          await refreshAllActiveRepo();
+            <div class={`collapse-v ${openStashes() ? "" : "collapsed"}`}>
+              <div class="collapse-v-inner">
+                <div class="mt-0.5 space-y-0.5">
+                  <Show when={newStashMsg() !== null}>
+                    <div class="px-1 py-1">
+                      <input
+                        class="glass-input w-full !py-1 !px-2 text-[11.5px]"
+                        placeholder="Stash message (Enter)"
+                        value={newStashMsg() ?? ""}
+                        onInput={(e) => setNewStashMsg(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleSaveStash();
+                          if (e.key === "Escape") setNewStashMsg(null);
                         }}
-                      >
-                        Pop
-                      </button>
-                      <button
-                        class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] cursor-pointer"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          await ipc.dropStash(p, st.refName).catch(handleError);
-                          await refreshAllActiveRepo();
-                        }}
-                      >
-                        <Trash2 size={11} />
-                      </button>
+                        autofocus
+                      />
                     </div>
-                  )}
-                </For>
+                  </Show>
+                  <For each={stashes()}>
+                    {(st) => (
+                      <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] hover:bg-black/5 dark:hover:bg-white/5">
+                        <Archive size={12} class="shrink-0 opacity-70" />
+                        <span class="truncate flex-1" title={st.message}>
+                          {st.refName}: {st.message}
+                        </span>
+                        <button
+                          class="hidden group-hover:inline text-[10px] px-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
+                          onClick={async () => {
+                            const p = activeRepoPath();
+                            if (!p) return;
+                            await ipc.applyStash(p, st.refName, true).catch(handleError);
+                            await refreshAllActiveRepo();
+                          }}
+                        >
+                          Pop
+                        </button>
+                        <button
+                          class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] cursor-pointer"
+                          onClick={async () => {
+                            const p = activeRepoPath();
+                            if (!p) return;
+                            await ipc.dropStash(p, st.refName).catch(handleError);
+                            await refreshAllActiveRepo();
+                          }}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </div>
               </div>
-            </Show>
+            </div>
           </div>
 
           {/* Remotes */}
           <div>
             <button class={sectionBtnClass} onClick={() => setOpenRemotes((v) => !v)}>
               <span class="flex items-center gap-1">
-                {openRemotes() ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <ChevronRight size={12} class={`chevron-rot ${openRemotes() ? "open" : ""}`} />
                 {t("remotes")} ({remotes().length})
               </span>
             </button>
-            <Show when={openRemotes()}>
-              <div class="mt-0.5 space-y-0.5 px-2">
-                <For each={remotes()}>
-                  {(rem) => (
-                    <div class="py-1 text-[11.5px]">
-                      <div class="font-medium">{rem.name}</div>
-                      <div class="truncate text-[10.5px] opacity-60" title={rem.fetchUrl}>
-                        {rem.fetchUrl}
+            <div class={`collapse-v ${openRemotes() ? "" : "collapsed"}`}>
+              <div class="collapse-v-inner">
+                <div class="mt-0.5 space-y-0.5 px-2">
+                  <For each={remotes()}>
+                    {(rem) => (
+                      <div class="py-1 text-[11.5px]">
+                        <div class="font-medium">{rem.name}</div>
+                        <div class="truncate text-[10.5px] opacity-60" title={rem.fetchUrl}>
+                          {rem.fetchUrl}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </For>
+                    )}
+                  </For>
+                </div>
               </div>
-            </Show>
+            </div>
           </div>
         </Show>
       </div>

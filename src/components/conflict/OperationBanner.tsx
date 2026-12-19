@@ -29,7 +29,7 @@ export function OperationBanner() {
   return (
     <Show when={opState().kind !== "none" || (repoStatus()?.conflicted.length ?? 0) > 0}>
       <div
-        class="glass-panel mx-2 mb-0 mt-2 flex items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-[12px]"
+        class="glass-panel banner-enter mx-2 mb-0 mt-2 flex items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-[12px]"
         style={{
           background: "var(--warning-soft)",
           "border-color": "rgba(217, 119, 6, 0.38)",

@@ -6,6 +6,8 @@ import {
   FolderPlus,
   GitBranch,
   Layers,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Settings,
@@ -27,6 +29,8 @@ import {
   runWithProgress,
   setPaletteOpen,
   setSettingsOpen,
+  setSidebarCollapsed,
+  sidebarCollapsed,
   switchTab,
   t,
   tabs,
@@ -85,8 +89,16 @@ export function TitleBar() {
       class="glass-panel-subtle relative z-20 flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3 pl-[76px]"
       style={{ "border-color": "var(--divider)" }}
     >
-      {/* Tabs */}
+      {/* Sidebar toggle + Tabs */}
       <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" data-tauri-drag-region>
+        <button
+          class="glass-btn !p-1.5 shrink-0 mr-1"
+          title={`${t("toggleSidebar")} (⌘\\)`}
+          onClick={() => setSidebarCollapsed((v) => !v)}
+          ref={attachSheen}
+        >
+          {sidebarCollapsed() ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
+        </button>
         <For each={tabs()}>
           {(tab) => (
             <div
