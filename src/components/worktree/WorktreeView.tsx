@@ -135,7 +135,7 @@ export function WorktreeView() {
           {(wt) => {
             const label = wt.path.split(/[\\/]/).filter(Boolean).pop() || wt.path;
             return (
-              <div class="glass-panel rounded-xl p-3.5 flex flex-col gap-2.5">
+              <div class="glass-card rounded-xl p-3.5 flex flex-col gap-2.5">
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="flex items-center gap-2">

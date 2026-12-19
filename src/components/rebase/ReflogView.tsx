@@ -4,6 +4,7 @@ import { ipc } from "@/lib/ipc";
 import { formatRelativeTime } from "@/lib/langLoader";
 import {
   activeRepoPath,
+  activeView,
   handleError,
   loadReflog,
   notify,
@@ -15,7 +16,8 @@ import {
 
 export function ReflogView() {
   createEffect(() => {
-    if (activeRepoPath()) {
+    const repo = activeRepoPath();
+    if (repo && activeView() === "reflog") {
       void loadReflog();
     }
   });
@@ -38,7 +40,7 @@ export function ReflogView() {
       <div class="flex-1 overflow-y-auto space-y-1">
         <For each={reflogEntries()}>
           {(entry) => (
-            <div class="group glass-panel rounded-xl px-3 py-2 flex items-center justify-between gap-3 text-[12px]">
+            <div class="group glass-card rounded-xl px-3 py-2 flex items-center justify-between gap-3 text-[12px]">
               <div class="flex min-w-0 flex-1 items-center gap-2.5">
                 <span class="shrink-0 font-mono text-[10.5px] opacity-70">{entry.selector}</span>
                 <span

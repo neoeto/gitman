@@ -171,34 +171,32 @@ export function Sidebar() {
               {t("repos")} ({repos().length})
             </span>
           </button>
-          <div class={`collapse-v ${openRepos() ? "" : "collapsed"}`}>
-            <div class="collapse-v-inner">
-              <div class="mt-0.5 space-y-0.5">
-                <For each={repos()}>
-                  {(repo) => {
-                    const isActive = () => activeRepoPath() === repo.path;
-                    return (
-                      <div
-                        class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer transition-colors"
-                        style={{
-                          background: isActive() ? "var(--accent-soft)" : undefined,
-                          color: isActive() ? "var(--accent)" : "var(--text-primary)",
-                        }}
-                        onClick={() => void openPathAsTab(repo.path)}
-                        title={repo.path}
-                      >
-                        <FolderGit2 size={13} class="shrink-0 opacity-80" />
-                        <span class="truncate flex-1">{repo.name}</span>
-                        <Show when={repo.favorite}>
-                          <Star size={11} style={{ color: "var(--warning)" }} />
-                        </Show>
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
+          <Show when={openRepos()}>
+            <div class="accordion-enter mt-0.5 space-y-0.5">
+              <For each={repos()}>
+                {(repo) => {
+                  const isActive = () => activeRepoPath() === repo.path;
+                  return (
+                    <div
+                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer transition-colors"
+                      style={{
+                        background: isActive() ? "var(--accent-soft)" : undefined,
+                        color: isActive() ? "var(--accent)" : "var(--text-primary)",
+                      }}
+                      onClick={() => void openPathAsTab(repo.path)}
+                      title={repo.path}
+                    >
+                      <FolderGit2 size={13} class="shrink-0 opacity-80" />
+                      <span class="truncate flex-1">{repo.name}</span>
+                      <Show when={repo.favorite}>
+                        <Star size={11} style={{ color: "var(--warning)" }} />
+                      </Show>
+                    </div>
+                  );
+                }}
+              </For>
             </div>
-          </div>
+          </Show>
         </div>
 
         <Show when={activeRepoPath()}>
@@ -220,51 +218,49 @@ export function Sidebar() {
                 <Plus size={12} />
               </button>
             </div>
-            <div class={`collapse-v ${openWt() ? "" : "collapsed"}`}>
-              <div class="collapse-v-inner">
-                <div class="mt-0.5 space-y-0.5">
-                  <For each={worktrees()}>
-                    {(wt) => {
-                      const label = wt.path.split(/[\\/]/).filter(Boolean).pop() || wt.path;
-                      const active = () => activeRepoPath() === wt.path;
-                      return (
-                        <div
-                          class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
-                          style={{
-                            background: active() ? "var(--purple-soft)" : undefined,
-                            color: active() ? "var(--purple)" : "var(--text-primary)",
-                          }}
-                          onClick={() => void openPathAsTab(wt.path, !wt.isMain)}
-                          title={wt.path}
-                        >
-                          <Layers size={12} class="shrink-0" style={{ color: "var(--purple)" }} />
-                          <div class="min-w-0 flex-1">
-                            <div class="truncate font-medium">{label}</div>
-                            <div class="truncate text-[10.5px] opacity-65">
-                              {wt.branch || wt.headOid.slice(0, 7)}
-                            </div>
+            <Show when={openWt()}>
+              <div class="accordion-enter mt-0.5 space-y-0.5">
+                <For each={worktrees()}>
+                  {(wt) => {
+                    const label = wt.path.split(/[\\/]/).filter(Boolean).pop() || wt.path;
+                    const active = () => activeRepoPath() === wt.path;
+                    return (
+                      <div
+                        class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                        style={{
+                          background: active() ? "var(--purple-soft)" : undefined,
+                          color: active() ? "var(--purple)" : "var(--text-primary)",
+                        }}
+                        onClick={() => void openPathAsTab(wt.path, !wt.isMain)}
+                        title={wt.path}
+                      >
+                        <Layers size={12} class="shrink-0" style={{ color: "var(--purple)" }} />
+                        <div class="min-w-0 flex-1">
+                          <div class="truncate font-medium">{label}</div>
+                          <div class="truncate text-[10.5px] opacity-65">
+                            {wt.branch || wt.headOid.slice(0, 7)}
                           </div>
-                          <Show when={wt.locked}>
-                            <Lock size={11} style={{ color: "var(--warning)" }} />
-                          </Show>
-                          <Show when={wt.conflictCount > 0}>
-                            <span class="h-2 w-2 rounded-full" style={{ background: "var(--danger)" }} />
-                          </Show>
-                          <Show when={wt.conflictCount === 0 && wt.dirtyCount > 0}>
-                            <span
-                              class="rounded px-1 text-[10px]"
-                              style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
-                            >
-                              {wt.dirtyCount}
-                            </span>
-                          </Show>
                         </div>
-                      );
-                    }}
-                  </For>
-                </div>
+                        <Show when={wt.locked}>
+                          <Lock size={11} style={{ color: "var(--warning)" }} />
+                        </Show>
+                        <Show when={wt.conflictCount > 0}>
+                          <span class="h-2 w-2 rounded-full" style={{ background: "var(--danger)" }} />
+                        </Show>
+                        <Show when={wt.conflictCount === 0 && wt.dirtyCount > 0}>
+                          <span
+                            class="rounded px-1 text-[10px]"
+                            style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
+                          >
+                            {wt.dirtyCount}
+                          </span>
+                        </Show>
+                      </div>
+                    );
+                  }}
+                </For>
               </div>
-            </div>
+            </Show>
           </div>
 
           {/* Local Branches */}
@@ -286,92 +282,90 @@ export function Sidebar() {
                 <Plus size={12} />
               </button>
             </div>
-            <div class={`collapse-v ${openLocal() ? "" : "collapsed"}`}>
-              <div class="collapse-v-inner">
-                <div class="mt-0.5 space-y-0.5">
-                  <Show when={newBranchName() !== null}>
-                    <div class="flex items-center gap-1 px-1 py-1">
-                      <input
-                        class="glass-input flex-1 !py-1 !px-2 text-[11.5px]"
-                        placeholder="feature/..."
-                        value={newBranchName() ?? ""}
-                        onInput={(e) => setNewBranchName(e.currentTarget.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void handleCreateBranch();
-                          if (e.key === "Escape") setNewBranchName(null);
-                        }}
-                        autofocus
-                      />
+            <Show when={openLocal()}>
+              <div class="accordion-enter mt-0.5 space-y-0.5">
+                <Show when={newBranchName() !== null}>
+                  <div class="flex items-center gap-1 px-1 py-1">
+                    <input
+                      class="glass-input flex-1 !py-1 !px-2 text-[11.5px]"
+                      placeholder="feature/..."
+                      value={newBranchName() ?? ""}
+                      onInput={(e) => setNewBranchName(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleCreateBranch();
+                        if (e.key === "Escape") setNewBranchName(null);
+                      }}
+                      autofocus
+                    />
+                  </div>
+                </Show>
+                <For each={localRefs()}>
+                  {(r) => (
+                    <div
+                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                      style={{
+                        background: r.isHead ? "var(--accent-soft)" : undefined,
+                        color: r.isHead ? "var(--accent)" : "var(--text-primary)",
+                      }}
+                      onClick={() => {
+                        setHistoryScope(r.name);
+                        setActiveView("history");
+                      }}
+                      onDblClick={() => void handleCheckout(r)}
+                      title={r.checkedOutIn ? `Checked out in: ${r.checkedOutIn}` : r.summary}
+                    >
+                      <GitBranch size={12} class="shrink-0 opacity-75" />
+                      <span class="truncate flex-1">{r.name}</span>
+                      <Show when={r.checkedOutIn && !r.isHead}>
+                        <span title={r.checkedOutIn!} class="flex items-center">
+                          <Layers size={10} style={{ color: "var(--purple)" }} />
+                        </span>
+                      </Show>
+                      <Show when={r.ahead > 0 || r.behind > 0}>
+                        <span class="text-[10px] opacity-70 font-mono">
+                          {r.ahead > 0 ? `↑${r.ahead}` : ""}
+                          {r.behind > 0 ? `↓${r.behind}` : ""}
+                        </span>
+                      </Show>
+                      <Show when={!r.isHead}>
+                        <div class="hidden group-hover:flex items-center gap-0.5">
+                          <button
+                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                            title={`Merge ${r.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleMerge(r);
+                            }}
+                          >
+                            <GitMerge size={11} />
+                          </button>
+                          <button
+                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--purple)]"
+                            title={t("interactiveRebase")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRebaseModalOnto(r.name);
+                            }}
+                          >
+                            <Layers size={11} />
+                          </button>
+                          <button
+                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--danger)]"
+                            title="Delete branch"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDeleteBranch(r, false);
+                            }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </Show>
                     </div>
-                  </Show>
-                  <For each={localRefs()}>
-                    {(r) => (
-                      <div
-                        class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
-                        style={{
-                          background: r.isHead ? "var(--accent-soft)" : undefined,
-                          color: r.isHead ? "var(--accent)" : "var(--text-primary)",
-                        }}
-                        onClick={() => {
-                          setHistoryScope(r.name);
-                          setActiveView("history");
-                        }}
-                        onDblClick={() => void handleCheckout(r)}
-                        title={r.checkedOutIn ? `Checked out in: ${r.checkedOutIn}` : r.summary}
-                      >
-                        <GitBranch size={12} class="shrink-0 opacity-75" />
-                        <span class="truncate flex-1">{r.name}</span>
-                        <Show when={r.checkedOutIn && !r.isHead}>
-                          <span title={r.checkedOutIn!} class="flex items-center">
-                            <Layers size={10} style={{ color: "var(--purple)" }} />
-                          </span>
-                        </Show>
-                        <Show when={r.ahead > 0 || r.behind > 0}>
-                          <span class="text-[10px] opacity-70 font-mono">
-                            {r.ahead > 0 ? `↑${r.ahead}` : ""}
-                            {r.behind > 0 ? `↓${r.behind}` : ""}
-                          </span>
-                        </Show>
-                        <Show when={!r.isHead}>
-                          <div class="hidden group-hover:flex items-center gap-0.5">
-                            <button
-                              class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-                              title={`Merge ${r.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleMerge(r);
-                              }}
-                            >
-                              <GitMerge size={11} />
-                            </button>
-                            <button
-                              class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--purple)]"
-                              title={t("interactiveRebase")}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setRebaseModalOnto(r.name);
-                              }}
-                            >
-                              <Layers size={11} />
-                            </button>
-                            <button
-                              class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--danger)]"
-                              title="Delete branch"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleDeleteBranch(r, false);
-                              }}
-                            >
-                              <Trash2 size={11} />
-                            </button>
-                          </div>
-                        </Show>
-                      </div>
-                    )}
-                  </For>
-                </div>
+                  )}
+                </For>
               </div>
-            </div>
+            </Show>
           </div>
 
           {/* Remote Branches */}
@@ -382,24 +376,22 @@ export function Sidebar() {
                 {t("remoteBranches")} ({remoteRefs().length})
               </span>
             </button>
-            <div class={`collapse-v ${openRemote() ? "" : "collapsed"}`}>
-              <div class="collapse-v-inner">
-                <div class="mt-0.5 space-y-0.5">
-                  <For each={remoteRefs()}>
-                    {(r) => (
-                      <div
-                        class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
-                        onDblClick={() => void handleCheckout(r)}
-                        title="Double-click to track & checkout"
-                      >
-                        <Globe size={12} class="shrink-0 opacity-65" />
-                        <span class="truncate flex-1">{r.name}</span>
-                      </div>
-                    )}
-                  </For>
-                </div>
+            <Show when={openRemote()}>
+              <div class="accordion-enter mt-0.5 space-y-0.5">
+                <For each={remoteRefs()}>
+                  {(r) => (
+                    <div
+                      class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                      onDblClick={() => void handleCheckout(r)}
+                      title="Double-click to track & checkout"
+                    >
+                      <Globe size={12} class="shrink-0 opacity-65" />
+                      <span class="truncate flex-1">{r.name}</span>
+                    </div>
+                  )}
+                </For>
               </div>
-            </div>
+            </Show>
           </div>
 
           {/* Tags */}
@@ -421,46 +413,44 @@ export function Sidebar() {
                 <Plus size={12} />
               </button>
             </div>
-            <div class={`collapse-v ${openTags() ? "" : "collapsed"}`}>
-              <div class="collapse-v-inner">
-                <div class="mt-0.5 space-y-0.5">
-                  <Show when={newTagName() !== null}>
-                    <div class="px-1 py-1">
-                      <input
-                        class="glass-input w-full !py-1 !px-2 text-[11.5px]"
-                        placeholder="v1.0.0"
-                        value={newTagName() ?? ""}
-                        onInput={(e) => setNewTagName(e.currentTarget.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void handleCreateTag();
-                          if (e.key === "Escape") setNewTagName(null);
+            <Show when={openTags()}>
+              <div class="accordion-enter mt-0.5 space-y-0.5">
+                <Show when={newTagName() !== null}>
+                  <div class="px-1 py-1">
+                    <input
+                      class="glass-input w-full !py-1 !px-2 text-[11.5px]"
+                      placeholder="v1.0.0"
+                      value={newTagName() ?? ""}
+                      onInput={(e) => setNewTagName(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleCreateTag();
+                        if (e.key === "Escape") setNewTagName(null);
+                      }}
+                      autofocus
+                    />
+                  </div>
+                </Show>
+                <For each={tagRefs()}>
+                  {(r) => (
+                    <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] hover:bg-black/5 dark:hover:bg-white/5">
+                      <Tag size={12} class="shrink-0 opacity-70" style={{ color: "var(--warning)" }} />
+                      <span class="truncate flex-1">{r.name}</span>
+                      <button
+                        class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10"
+                        onClick={async () => {
+                          const p = activeRepoPath();
+                          if (!p) return;
+                          await ipc.deleteTag(p, r.name).catch(handleError);
+                          await refreshAllActiveRepo();
                         }}
-                        autofocus
-                      />
+                      >
+                        <Trash2 size={11} />
+                      </button>
                     </div>
-                  </Show>
-                  <For each={tagRefs()}>
-                    {(r) => (
-                      <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] hover:bg-black/5 dark:hover:bg-white/5">
-                        <Tag size={12} class="shrink-0 opacity-70" style={{ color: "var(--warning)" }} />
-                        <span class="truncate flex-1">{r.name}</span>
-                        <button
-                          class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10"
-                          onClick={async () => {
-                            const p = activeRepoPath();
-                            if (!p) return;
-                            await ipc.deleteTag(p, r.name).catch(handleError);
-                            await refreshAllActiveRepo();
-                          }}
-                        >
-                          <Trash2 size={11} />
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                </div>
+                  )}
+                </For>
               </div>
-            </div>
+            </Show>
           </div>
 
           {/* Stashes */}
@@ -482,59 +472,57 @@ export function Sidebar() {
                 <Plus size={12} />
               </button>
             </div>
-            <div class={`collapse-v ${openStashes() ? "" : "collapsed"}`}>
-              <div class="collapse-v-inner">
-                <div class="mt-0.5 space-y-0.5">
-                  <Show when={newStashMsg() !== null}>
-                    <div class="px-1 py-1">
-                      <input
-                        class="glass-input w-full !py-1 !px-2 text-[11.5px]"
-                        placeholder="Stash message (Enter)"
-                        value={newStashMsg() ?? ""}
-                        onInput={(e) => setNewStashMsg(e.currentTarget.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void handleSaveStash();
-                          if (e.key === "Escape") setNewStashMsg(null);
+            <Show when={openStashes()}>
+              <div class="accordion-enter mt-0.5 space-y-0.5">
+                <Show when={newStashMsg() !== null}>
+                  <div class="px-1 py-1">
+                    <input
+                      class="glass-input w-full !py-1 !px-2 text-[11.5px]"
+                      placeholder="Stash message (Enter)"
+                      value={newStashMsg() ?? ""}
+                      onInput={(e) => setNewStashMsg(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleSaveStash();
+                        if (e.key === "Escape") setNewStashMsg(null);
+                      }}
+                      autofocus
+                    />
+                  </div>
+                </Show>
+                <For each={stashes()}>
+                  {(st) => (
+                    <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] hover:bg-black/5 dark:hover:bg-white/5">
+                      <Archive size={12} class="shrink-0 opacity-70" />
+                      <span class="truncate flex-1" title={st.message}>
+                        {st.refName}: {st.message}
+                      </span>
+                      <button
+                        class="hidden group-hover:inline text-[10px] px-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
+                        onClick={async () => {
+                          const p = activeRepoPath();
+                          if (!p) return;
+                          await ipc.applyStash(p, st.refName, true).catch(handleError);
+                          await refreshAllActiveRepo();
                         }}
-                        autofocus
-                      />
+                      >
+                        Pop
+                      </button>
+                      <button
+                        class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] cursor-pointer"
+                        onClick={async () => {
+                          const p = activeRepoPath();
+                          if (!p) return;
+                          await ipc.dropStash(p, st.refName).catch(handleError);
+                          await refreshAllActiveRepo();
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
                     </div>
-                  </Show>
-                  <For each={stashes()}>
-                    {(st) => (
-                      <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] hover:bg-black/5 dark:hover:bg-white/5">
-                        <Archive size={12} class="shrink-0 opacity-70" />
-                        <span class="truncate flex-1" title={st.message}>
-                          {st.refName}: {st.message}
-                        </span>
-                        <button
-                          class="hidden group-hover:inline text-[10px] px-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
-                          onClick={async () => {
-                            const p = activeRepoPath();
-                            if (!p) return;
-                            await ipc.applyStash(p, st.refName, true).catch(handleError);
-                            await refreshAllActiveRepo();
-                          }}
-                        >
-                          Pop
-                        </button>
-                        <button
-                          class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] cursor-pointer"
-                          onClick={async () => {
-                            const p = activeRepoPath();
-                            if (!p) return;
-                            await ipc.dropStash(p, st.refName).catch(handleError);
-                            await refreshAllActiveRepo();
-                          }}
-                        >
-                          <Trash2 size={11} />
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                </div>
+                  )}
+                </For>
               </div>
-            </div>
+            </Show>
           </div>
 
           {/* Remotes */}
@@ -545,22 +533,20 @@ export function Sidebar() {
                 {t("remotes")} ({remotes().length})
               </span>
             </button>
-            <div class={`collapse-v ${openRemotes() ? "" : "collapsed"}`}>
-              <div class="collapse-v-inner">
-                <div class="mt-0.5 space-y-0.5 px-2">
-                  <For each={remotes()}>
-                    {(rem) => (
-                      <div class="py-1 text-[11.5px]">
-                        <div class="font-medium">{rem.name}</div>
-                        <div class="truncate text-[10.5px] opacity-60" title={rem.fetchUrl}>
-                          {rem.fetchUrl}
-                        </div>
+            <Show when={openRemotes()}>
+              <div class="accordion-enter mt-0.5 space-y-0.5 px-2">
+                <For each={remotes()}>
+                  {(rem) => (
+                    <div class="py-1 text-[11.5px]">
+                      <div class="font-medium">{rem.name}</div>
+                      <div class="truncate text-[10.5px] opacity-60" title={rem.fetchUrl}>
+                        {rem.fetchUrl}
                       </div>
-                    )}
-                  </For>
-                </div>
+                    </div>
+                  )}
+                </For>
               </div>
-            </div>
+            </Show>
           </div>
         </Show>
       </div>

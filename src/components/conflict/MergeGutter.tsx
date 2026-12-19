@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import { Check, ChevronsLeft, ChevronsRight, Plus, X } from "lucide-solid";
 import type { RegionAction, RegionStatus } from "@/lib/merge3";
 import type { LiveRegion } from "./mergeExtensions";
@@ -95,7 +95,7 @@ function buildRibbonPath(
 }
 
 export function MergeGutter(props: MergeGutterProps) {
-  const visibleItems = () => {
+  const visibleItems = createMemo(() => {
     const h = props.height;
     if (h <= 0) return [];
     return props.items.filter((it) => {
@@ -106,7 +106,7 @@ export function MergeGutter(props: MergeGutterProps) {
       const maxY = Math.max(it.sourceBottom, it.targetBottom);
       return maxY >= -40 && minY <= h + 40;
     });
-  };
+  });
 
   const canShowAccept = (it: GutterGeometryItem): boolean => {
     if (it.kind === "conflict") {
@@ -151,6 +151,7 @@ export function MergeGutter(props: MergeGutterProps) {
         background: "rgba(128, 128, 128, 0.03)",
         "border-left": "1px solid var(--divider)",
         "border-right": "1px solid var(--divider)",
+        contain: "layout style",
       }}
     >
       {/* Bezier SVG connector ribbons */}
@@ -208,8 +209,11 @@ export function MergeGutter(props: MergeGutterProps) {
           return (
             <Show when={showButtons()}>
               <div
-                class="absolute left-0 right-0 flex items-center justify-center gap-0.5 px-0.5"
-                style={{ top: `${btnTop()}px`, "z-index": isActive() ? 10 : 5 }}
+                class="absolute left-0 right-0 top-0 flex items-center justify-center gap-0.5 px-0.5"
+                style={{
+                  transform: `translate3d(0, ${btnTop()}px, 0)`,
+                  "z-index": isActive() ? 10 : 5,
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   props.onSelect(it.id);

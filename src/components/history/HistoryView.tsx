@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import {
   Copy,
@@ -14,6 +14,7 @@ import { formatRelativeTime, getGraphColor } from "@/lib/langLoader";
 import type { CommitDetail, GraphRow, ParsedDiff } from "@/lib/types";
 import {
   activeRepoPath,
+  activeView,
   handleError,
   historyAuthor,
   historyFileFilter,
@@ -46,10 +47,14 @@ function GraphCellCanvas(props: { row: GraphRow }) {
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
     const width = Math.max(46, (props.row.maxLanes + 1) * LANE_W + GRAPH_PAD);
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(ROW_H * dpr);
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${ROW_H}px`;
+    const backingW = Math.floor(width * dpr);
+    const backingH = Math.floor(ROW_H * dpr);
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${ROW_H}px`;
+    }
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -98,7 +103,6 @@ function GraphCellCanvas(props: { row: GraphRow }) {
     }
   };
 
-  onMount(draw);
   createEffect(draw);
 
   return <canvas ref={canvasRef} class="shrink-0 block" />;
@@ -132,10 +136,46 @@ export function HistoryView() {
     setDebounceTimer(window.setTimeout(() => void loadHistory(true), 180));
   };
 
-  createEffect(() => {
-    const _scope = historyScope();
-    void loadHistory(true);
+  onMount(() => {
+    if (historyRows().length === 0 || historyScope() !== "all") {
+      void loadHistory(true);
+    }
   });
+
+  createEffect(
+    on(
+      activeView,
+      (v) => {
+        if (v === "history") {
+          requestAnimationFrame(() => rowVirtualizer.measure());
+        }
+      },
+      { defer: true }
+    )
+  );
+
+  createEffect(
+    on(
+      historyScope,
+      () => {
+        void loadHistory(true);
+      },
+      { defer: true }
+    )
+  );
+
+  createEffect(
+    on(
+      activeRepoPath,
+      () => {
+        setSelectedOid(null);
+        setDetail(null);
+        setSelectedFile(null);
+        setFileDiff(null);
+      },
+      { defer: true }
+    )
+  );
 
   const selectCommit = async (oid: string) => {
     setSelectedOid(oid);

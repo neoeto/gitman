@@ -79,7 +79,7 @@ export function InteractiveRebaseModal() {
 
   return (
     <Show when={rebaseModalOnto()}>
-      <div class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
+      <div class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/32 p-4">
         <div class="modal-card glass-float flex max-h-[82vh] w-full max-w-2xl flex-col rounded-2xl p-4">
           <div class="mb-3 flex items-center justify-between">
             <div class="flex items-center gap-2">
@@ -108,7 +108,7 @@ export function InteractiveRebaseModal() {
               <For each={steps()}>
                 {(step, idx) => (
                   <div
-                    class="glass-panel rounded-xl p-2 flex flex-col gap-1.5 text-[12px]"
+                    class="glass-card rounded-xl p-2 flex flex-col gap-1.5 text-[12px]"
                     style={{ opacity: step.action === "drop" ? 0.5 : 1 }}
                   >
                     <div class="flex items-center gap-2">

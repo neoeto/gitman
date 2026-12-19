@@ -48,7 +48,7 @@ export function CommandPalette() {
   return (
     <Show when={paletteOpen()}>
       <div
-        class="modal-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/25 pt-[14vh] backdrop-blur-sm"
+        class="modal-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/28 pt-[14vh]"
         onClick={() => setPaletteOpen(false)}
       >
         <div

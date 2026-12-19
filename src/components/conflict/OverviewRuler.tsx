@@ -33,6 +33,7 @@ export function OverviewRuler(props: OverviewRulerProps) {
       style={{
         background: "rgba(128, 128, 128, 0.04)",
         "border-left": "1px solid var(--divider)",
+        contain: "strict",
       }}
       title={t("conflicts")}
     >
@@ -48,7 +49,7 @@ export function OverviewRuler(props: OverviewRulerProps) {
           return (
             <button
               type="button"
-              class="absolute left-[1px] right-[1px] rounded-[2px] transition-all cursor-pointer hover:brightness-110"
+              class="absolute left-[1px] right-[1px] rounded-[2px] transition-opacity cursor-pointer hover:brightness-110"
               style={{
                 top: `${topPct()}%`,
                 height: `${heightPct()}%`,

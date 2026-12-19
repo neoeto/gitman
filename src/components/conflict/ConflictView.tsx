@@ -6,6 +6,7 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import {
   AlertTriangle,
   Check,
@@ -41,6 +42,7 @@ import { EditorState, type Extension, type StateField } from "@codemirror/state"
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { ipc } from "@/lib/ipc";
 import { loadLanguageExtension } from "@/lib/langLoader";
+import { createSlideState } from "@/lib/motion";
 import {
   computeMergeModel,
   computeRegionReplacement,
@@ -101,8 +103,10 @@ export function ConflictView() {
   const [divergenceNotice, setDivergenceNotice] = createSignal(false);
   const [rawText, setRawText] = createSignal("");
   const [paneHeight, setPaneHeight] = createSignal(400);
-  const [leftGutterItems, setLeftGutterItems] = createSignal<GutterGeometryItem[]>([]);
-  const [rightGutterItems, setRightGutterItems] = createSignal<GutterGeometryItem[]>([]);
+  const [leftGutterItems, setLeftGutterItems] = createStore<GutterGeometryItem[]>([]);
+  const [rightGutterItems, setRightGutterItems] = createStore<GutterGeometryItem[]>([]);
+  const fileListPhase = createSlideState(() => !fileListCollapsed(), 175);
+  const baseDrawerPhase = createSlideState(() => showBase(), 175);
   const [fileStats, setFileStats] = createSignal<
     Record<string, { unresolvedConflicts: number; unresolvedChanges: number; total: number }>
   >({});
@@ -129,7 +133,6 @@ export function ConflictView() {
   let loadSeq = 0;
   let resizeObserver: ResizeObserver | undefined;
   let geometryRaf = 0;
-  let transitionRaf = 0;
   let scrollAnimRaf = 0;
   let rawSyncingFromEditor = false;
   type PaneSide = "left" | "center" | "right";
@@ -209,10 +212,6 @@ export function ConflictView() {
       cancelAnimationFrame(geometryRaf);
       geometryRaf = 0;
     }
-    if (transitionRaf) {
-      cancelAnimationFrame(transitionRaf);
-      transitionRaf = 0;
-    }
   };
 
   onCleanup(() => {
@@ -273,8 +272,8 @@ export function ConflictView() {
       }
     }
 
-    setLeftGutterItems(nextLeft);
-    setRightGutterItems(nextRight);
+    setLeftGutterItems(reconcile(nextLeft, { key: "id" }));
+    setRightGutterItems(reconcile(nextRight, { key: "id" }));
   };
 
   const scheduleGeometryUpdate = () => {
@@ -285,28 +284,13 @@ export function ConflictView() {
     });
   };
 
-  /** Continuously sync SVG ribbons during CSS layout transitions (sidebar, maximize, drawers) */
-  const trackTransitionGeometry = (durationMs = 320) => {
-    if (transitionRaf) cancelAnimationFrame(transitionRaf);
-    const endAt = performance.now() + durationMs;
-    const step = () => {
-      updateGutterGeometry();
-      if (performance.now() < endAt) {
-        transitionRaf = requestAnimationFrame(step);
-      } else {
-        transitionRaf = 0;
-      }
-    };
-    transitionRaf = requestAnimationFrame(step);
-  };
-
   createEffect(() => {
-    // Re-track geometry smoothly whenever animated chrome states toggle
+    // Sync gutter geometry once on layout chrome toggles (ResizeObserver handles exact size changes)
     void sidebarCollapsed();
     void conflictMaximized();
     void fileListCollapsed();
     void showBase();
-    trackTransitionGeometry(320);
+    scheduleGeometryUpdate();
   });
 
   const getRegionDocSpan = (
@@ -499,7 +483,7 @@ export function ConflictView() {
         r = pair - c;
       }
       setPaneWeights([l, c, r]);
-      updateGutterGeometry();
+      scheduleGeometryUpdate();
     };
 
     const onUp = () => {
@@ -1212,12 +1196,18 @@ export function ConflictView() {
   const isRebase = () => opState().kind === "rebase";
 
   return (
-    <div class="flex h-full overflow-hidden">
+    <div class="relative flex h-full overflow-hidden">
       {/* Left: Smoothly collapsible conflicted file list */}
       <div
         class={`conflict-filelist-shell flex h-full ${
-          fileListCollapsed() ? "collapsed" : ""
+          fileListPhase() === "opening"
+            ? "slide-left-opening"
+            : fileListPhase() === "closing"
+            ? "slide-left-closing"
+            : ""
         }`}
+        style={{ display: fileListPhase() === "closed" ? "none" : undefined }}
+        aria-hidden={fileListPhase() === "closed" || fileListPhase() === "closing"}
       >
         <div class="glass-content mr-2 flex w-[220px] shrink-0 flex-col overflow-hidden rounded-xl p-2">
           <div class="mb-2 flex items-center justify-between px-1">
@@ -1782,7 +1772,8 @@ export function ConflictView() {
                   )}
                 </Show>
 
-                {/* 3-Way Horizontal Merge Area */}
+                {/* 3-Way Horizontal Merge Area + Collapsible Base Drawer */}
+                <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                 <Show when={viewMode() === "three-way"}>
                   {/* Delete/Modify notice bar */}
                   <Show when={!c().hasOurs || !c().hasTheirs}>
@@ -1974,7 +1965,7 @@ export function ConflictView() {
                     <MergeGutter
                       side="left"
                       height={paneHeight()}
-                      items={leftGutterItems()}
+                      items={leftGutterItems}
                       activeRegionId={activeRegionId()}
                       onAction={applyRegionAction}
                       onSelect={(id) => setActiveRegion(id, true)}
@@ -1990,7 +1981,7 @@ export function ConflictView() {
                     <MergeGutter
                       side="right"
                       height={paneHeight()}
-                      items={rightGutterItems()}
+                      items={rightGutterItems}
                       activeRegionId={activeRegionId()}
                       onAction={applyRegionAction}
                       onSelect={(id) => setActiveRegion(id, true)}
@@ -2056,12 +2047,19 @@ export function ConflictView() {
                 </Show>
 
                 {/* Smoothly Collapsible Base Ancestor Drawer */}
-                <Show when={c().hasBase}>
+                <Show when={c().hasBase && baseDrawerPhase() !== "closed"}>
                   <div
                     class={`drawer-bottom-shell flex shrink-0 flex-col border-t ${
-                      showBase() ? "" : "collapsed"
+                      baseDrawerPhase() === "opening"
+                        ? "slide-bottom-opening"
+                        : baseDrawerPhase() === "closing"
+                        ? "slide-bottom-closing"
+                        : ""
                     }`}
-                    style={{ "border-color": "var(--divider)" }}
+                    style={{
+                      "border-color": "var(--divider)",
+                      background: "var(--glass-content-bg)",
+                    }}
                   >
                     <div
                       class="flex shrink-0 items-center justify-between px-2.5 py-1 text-[11px] font-semibold"
@@ -2091,6 +2089,7 @@ export function ConflictView() {
                     </pre>
                   </div>
                 </Show>
+                </div>
 
                 {/* Bottom IntelliJ-style Action Bar */}
                 <div
@@ -2159,7 +2158,7 @@ export function ConflictView() {
       {/* Liquid Glass Resolve Guard Modal */}
       <Show when={resolveGuardOpen()}>
         <div
-          class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+          class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/42 p-4"
           onClick={() => setResolveGuardOpen(false)}
         >
           <div

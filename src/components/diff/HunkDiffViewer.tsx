@@ -128,11 +128,11 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                     <div class="mb-2">
                       {/* Hunk header */}
                       <div
-                        class="sticky top-0 z-10 flex items-center justify-between gap-2 px-3 py-1 text-[11px]"
+                        class="sticky top-0 z-10 flex items-center justify-between gap-2 border-y px-3 py-1 text-[11px]"
                         style={{
-                          background: "var(--diff-hunk-bg)",
+                          background: "var(--glass-content-bg)",
                           color: "var(--diff-hunk-text)",
-                          "backdrop-filter": "blur(10px)",
+                          "border-color": "var(--divider)",
                         }}
                       >
                         <span class="truncate font-mono">{hunk.header}</span>

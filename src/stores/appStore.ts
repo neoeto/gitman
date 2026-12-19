@@ -152,13 +152,16 @@ export function handleError(err: unknown) {
 
 export function applyDomAppearance(p: Preferences) {
   const root = document.documentElement;
-  root.setAttribute("data-glass", p.glassMode);
-  root.setAttribute("data-theme", p.theme);
-  root.setAttribute("lang", p.lang);
-  root.setAttribute("data-has-bg", p.backgroundKind !== "default" ? "true" : "false");
+  const setIfChanged = (attr: string, val: string) => {
+    if (root.getAttribute(attr) !== val) root.setAttribute(attr, val);
+  };
+  setIfChanged("data-glass", p.glassMode);
+  setIfChanged("data-theme", p.theme);
+  setIfChanged("lang", p.lang);
+  setIfChanged("data-has-bg", p.backgroundKind !== "default" ? "true" : "false");
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
   const resolved = p.theme === "system" ? (prefersDark ? "dark" : "light") : p.theme;
-  root.setAttribute("data-resolved-theme", resolved);
+  setIfChanged("data-resolved-theme", resolved);
 }
 
 export async function importCustomBackground(filePath: string) {
@@ -433,15 +436,19 @@ export async function refreshAllActiveRepo() {
 export function attachSheen(el: HTMLElement | undefined) {
   if (!el) return;
   let raf = 0;
-  el.addEventListener("pointermove", (e) => {
-    if (raf) return;
-    raf = requestAnimationFrame(() => {
-      raf = 0;
-      const rect = el.getBoundingClientRect();
-      el.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-      el.style.setProperty("--my", `${e.clientY - rect.top}px`);
-    });
-  });
+  el.addEventListener(
+    "pointermove",
+    (e) => {
+      if (raf || document.documentElement.getAttribute("data-glass") !== "liquid") return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const rect = el.getBoundingClientRect();
+        el.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+        el.style.setProperty("--my", `${e.clientY - rect.top}px`);
+      });
+    },
+    { passive: true }
+  );
 }
 
 export async function runWithProgress(label: string, fn: (jobId: string, pushLine: (l: string) => void) => Promise<void>) {

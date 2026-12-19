@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { AlertTriangle, Check, Minus, Plus, Undo2 } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
 import type { ParsedDiff, StatusEntry } from "@/lib/types";
@@ -43,6 +43,17 @@ export function ChangesView() {
       handleError(err);
     }
   };
+
+  createEffect(
+    on(
+      activeRepoPath,
+      () => {
+        setSelected(null);
+        setDiff(null);
+      },
+      { defer: true }
+    )
+  );
 
   createEffect(() => {
     const sel = selected();

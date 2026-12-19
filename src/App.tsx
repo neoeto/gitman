@@ -1,4 +1,4 @@
-import { createMemo, onMount, Show, Switch, Match } from "solid-js";
+import { createEffect, createMemo, createSignal, onMount, Show } from "solid-js";
 import {
   AlertTriangle,
   Cloud,
@@ -12,6 +12,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
 import { findGradientPreset } from "@/lib/backgrounds";
+import { createSlideState } from "@/lib/motion";
 import type { MainView } from "@/lib/types";
 import {
   activeRepoPath,
@@ -45,7 +46,6 @@ import { CloneModal } from "@/components/repo/CloneModal";
 import { BlameModal } from "@/components/diff/BlameModal";
 import { CommandPalette } from "@/components/common/CommandPalette";
 import { SettingsModal } from "@/components/common/SettingsModal";
-import { LiquidFilters } from "@/components/common/LiquidFilters";
 import { ToastHost } from "@/components/common/Toast";
 
 export default function App() {
@@ -76,6 +76,22 @@ export default function App() {
 
   const isConflictFullScreen = () =>
     activeView() === "conflict" && conflictMaximized();
+
+  const sidebarPhase = createSlideState(
+    () => !(sidebarCollapsed() || isConflictFullScreen()),
+    175
+  );
+
+  // Lazy-mount & keep main views alive so switching tabs never remounts DOM or re-fetches IPC mid-animation
+  const [mountedViews, setMountedViews] = createSignal<Record<string, boolean>>({
+    changes: true,
+  });
+  createEffect(() => {
+    const v = activeView();
+    if (v !== "conflict" && !mountedViews()[v]) {
+      setMountedViews((prev) => ({ ...prev, [v]: true }));
+    }
+  });
 
   const activeBackground = createMemo(() => {
     const p = prefs();
@@ -123,8 +139,6 @@ export default function App() {
 
   return (
     <div class="liquid-app-shell flex flex-col">
-      <LiquidFilters />
-
       {/* User-selected global background layer */}
       <Show when={activeBackground()}>
         {(bg) => (
@@ -169,8 +183,14 @@ export default function App() {
       <div class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <div
           class={`sidebar-shell flex h-full ${
-            sidebarCollapsed() || isConflictFullScreen() ? "collapsed" : ""
+            sidebarPhase() === "opening"
+              ? "slide-left-opening"
+              : sidebarPhase() === "closing"
+              ? "slide-left-closing"
+              : ""
           }`}
+          style={{ display: sidebarPhase() === "closed" ? "none" : undefined }}
+          aria-hidden={sidebarPhase() === "closed" || sidebarPhase() === "closing"}
         >
           <Sidebar />
         </div>
@@ -186,11 +206,9 @@ export default function App() {
             </div>
           </Show>
 
-          <div class={`collapse-v shrink-0 ${isConflictFullScreen() ? "collapsed" : ""}`}>
-            <div class="collapse-v-inner">
-              <OperationBanner />
-            </div>
-          </div>
+          <Show when={!isConflictFullScreen()}>
+            <OperationBanner />
+          </Show>
 
           <Show
             when={activeRepoPath()}
@@ -241,46 +259,60 @@ export default function App() {
             }
           >
             {/* Segmented glass view switcher */}
-            <div class={`collapse-v shrink-0 ${isConflictFullScreen() ? "collapsed" : ""}`}>
-              <div class="collapse-v-inner">
-                <div class="flex shrink-0 items-center justify-between gap-2 px-2 pt-2">
-                  <div class="glass-panel inline-flex items-center gap-0.5 rounded-full p-1">
-                    <NavTab view="changes" label={t("changes")} icon={<FileDiff size={13} />} badge={pendingCount()} />
-                    <NavTab view="history" label={t("history")} icon={<History size={13} />} />
-                    <NavTab view="worktrees" label={t("worktrees")} icon={<Layers size={13} />} />
-                    <NavTab view="reflog" label={t("reflog")} icon={<ScrollText size={13} />} />
-                    <Show when={(repoStatus()?.conflicted.length ?? 0) > 0}>
-                      <NavTab
-                        view="conflict"
-                        label={t("conflicts")}
-                        icon={<AlertTriangle size={13} />}
-                        badge={repoStatus()?.conflicted.length}
-                        danger
-                      />
-                    </Show>
-                  </div>
+            <Show when={!isConflictFullScreen()}>
+              <div class="flex shrink-0 items-center justify-between gap-2 px-2 pt-2">
+                <div class="glass-panel inline-flex items-center gap-0.5 rounded-full p-1">
+                  <NavTab view="changes" label={t("changes")} icon={<FileDiff size={13} />} badge={pendingCount()} />
+                  <NavTab view="history" label={t("history")} icon={<History size={13} />} />
+                  <NavTab view="worktrees" label={t("worktrees")} icon={<Layers size={13} />} />
+                  <NavTab view="reflog" label={t("reflog")} icon={<ScrollText size={13} />} />
+                  <Show when={(repoStatus()?.conflicted.length ?? 0) > 0}>
+                    <NavTab
+                      view="conflict"
+                      label={t("conflicts")}
+                      icon={<AlertTriangle size={13} />}
+                      badge={repoStatus()?.conflicted.length}
+                      danger
+                    />
+                  </Show>
                 </div>
               </div>
-            </div>
+            </Show>
 
             <div class={`main-stage-wrap min-h-0 flex-1 overflow-hidden ${isConflictFullScreen() ? "p-1.5" : "p-2"}`}>
-              <Switch>
-                <Match when={activeView() === "changes"}>
-                  <div class="view-enter h-full"><ChangesView /></div>
-                </Match>
-                <Match when={activeView() === "history"}>
-                  <div class="view-enter h-full"><HistoryView /></div>
-                </Match>
-                <Match when={activeView() === "worktrees"}>
-                  <div class="view-enter h-full"><WorktreeView /></div>
-                </Match>
-                <Match when={activeView() === "reflog"}>
-                  <div class="view-enter h-full"><ReflogView /></div>
-                </Match>
-                <Match when={activeView() === "conflict"}>
-                  <div class="view-enter h-full"><ConflictView /></div>
-                </Match>
-              </Switch>
+              <Show when={mountedViews().changes}>
+                <div
+                  class={activeView() === "changes" ? "view-enter h-full" : "hidden h-full"}
+                >
+                  <ChangesView />
+                </div>
+              </Show>
+              <Show when={mountedViews().history}>
+                <div
+                  class={activeView() === "history" ? "view-enter h-full" : "hidden h-full"}
+                >
+                  <HistoryView />
+                </div>
+              </Show>
+              <Show when={mountedViews().worktrees}>
+                <div
+                  class={activeView() === "worktrees" ? "view-enter h-full" : "hidden h-full"}
+                >
+                  <WorktreeView />
+                </div>
+              </Show>
+              <Show when={mountedViews().reflog}>
+                <div
+                  class={activeView() === "reflog" ? "view-enter h-full" : "hidden h-full"}
+                >
+                  <ReflogView />
+                </div>
+              </Show>
+              <Show when={activeView() === "conflict"}>
+                <div class="view-enter h-full">
+                  <ConflictView />
+                </div>
+              </Show>
             </div>
           </Show>
         </main>

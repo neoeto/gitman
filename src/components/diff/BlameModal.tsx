@@ -36,7 +36,7 @@ export function BlameModal() {
   return (
     <Show when={blameTarget()}>
       {(tgt) => (
-        <div class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm">
+        <div class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/32 p-4">
           <div class="modal-card glass-float flex h-[82vh] w-full max-w-5xl flex-col rounded-2xl overflow-hidden">
             <div class="flex h-11 shrink-0 items-center justify-between border-b px-4" style={{ "border-color": "var(--divider)" }}>
               <div class="flex items-center gap-2 font-semibold text-[13.5px]">

@@ -63,7 +63,7 @@ export function SettingsModal() {
   return (
     <Show when={settingsOpen()}>
       <div
-        class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4 backdrop-blur-[2px]"
+        class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4"
         onClick={() => setSettingsOpen(false)}
       >
         <div
@@ -140,6 +140,7 @@ export function SettingsModal() {
                             alt={preset.name[prefs().lang]}
                             class="h-full w-full object-cover"
                             draggable={false}
+                            decoding="async"
                           />
                           <Show when={active()}>
                             <span class="bg-check-badge">
@@ -333,7 +334,7 @@ export function SettingsModal() {
               <div class="grid grid-cols-3 gap-2">
                 {glassOptions.map((opt) => (
                   <button
-                    class="glass-panel rounded-xl p-2.5 text-left cursor-pointer transition-all"
+                    class="glass-card rounded-xl p-2.5 text-left cursor-pointer transition-colors"
                     style={{
                       "border-color": prefs().glassMode === opt.id ? "var(--accent)" : undefined,
                       background: prefs().glassMode === opt.id ? "var(--accent-soft)" : undefined,

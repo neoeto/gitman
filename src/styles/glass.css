@@ -112,8 +112,8 @@
   --glass-border-outer: rgba(15, 23, 42, 0.08);
   --glass-highlight-top: rgba(255, 255, 255, 0.92);
   --glass-highlight-bottom: rgba(255, 255, 255, 0.3);
-  --glass-blur: blur(22px) saturate(185%) brightness(1.04);
-  --glass-blur-heavy: blur(34px) saturate(200%) brightness(1.06);
+  --glass-blur: blur(14px) saturate(165%) brightness(1.03);
+  --glass-blur-heavy: blur(20px) saturate(175%) brightness(1.04);
   --glass-shadow:
     inset 0 1px 0.5px var(--glass-highlight-top),
     inset 0 -0.5px 0 var(--glass-highlight-bottom),
@@ -225,8 +225,8 @@
   --glass-border-outer: rgba(0, 0, 0, 0.35);
   --glass-highlight-top: rgba(255, 255, 255, 0.26);
   --glass-highlight-bottom: rgba(255, 255, 255, 0.04);
-  --glass-blur: blur(24px) saturate(190%) brightness(1.06);
-  --glass-blur-heavy: blur(36px) saturate(210%) brightness(1.08);
+  --glass-blur: blur(16px) saturate(170%) brightness(1.04);
+  --glass-blur-heavy: blur(22px) saturate(180%) brightness(1.05);
   --glass-shadow:
     inset 0 1px 0.5px var(--glass-highlight-top),
     inset 0 -0.5px 0 var(--glass-highlight-bottom),
@@ -240,10 +240,10 @@
   --divider: rgba(255, 255, 255, 0.09);
 }
 
-/* Frosted mode: balanced GPU load without SVG refraction */
+/* Frosted mode: balanced GPU load */
 :root[data-glass="frosted"] {
-  --glass-blur: blur(18px) saturate(150%);
-  --glass-blur-heavy: blur(22px) saturate(155%);
+  --glass-blur: blur(12px) saturate(140%);
+  --glass-blur-heavy: blur(16px) saturate(145%);
 }
 
 /* Solid mode: zero blur overhead, max contrast */
@@ -310,6 +310,8 @@
   pointer-events: none;
   overflow: hidden;
   z-index: 0;
+  contain: strict;
+  transform: translateZ(0);
 }
 
 .app-bg-media {
@@ -317,13 +319,13 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: opacity 240ms ease, filter 200ms ease, transform 200ms ease;
+  transition: opacity 180ms ease;
 }
 
 .app-bg-solid {
   position: absolute;
   inset: 0;
-  transition: background-color 220ms ease, opacity 240ms ease;
+  transition: background-color 180ms ease, opacity 180ms ease;
 }
 
 :root[data-has-bg="true"] .liquid-orbs {
@@ -342,7 +344,8 @@
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), inset 0 0 0 1px var(--divider);
   cursor: pointer;
   text-align: left;
-  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+  contain: content;
+  transition: transform 130ms ease, border-color 130ms ease;
 }
 
 .bg-preset-card:hover {
@@ -397,7 +400,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+  transition: transform 120ms ease, border-color 120ms ease;
 }
 
 :root[data-resolved-theme="dark"] .bg-solid-swatch {
@@ -413,13 +416,15 @@
   box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.3);
 }
 
-/* Ambient caustic refraction orbs (subtle, paused on blur or solid mode) */
+/* Ambient caustic light orbs (static GPU-friendly radial gradients — zero per-frame backdrop invalidation) */
 .liquid-orbs {
   position: absolute;
   inset: 0;
   pointer-events: none;
   overflow: hidden;
   z-index: 0;
+  contain: strict;
+  transform: translateZ(0);
 }
 
 :root[data-glass="solid"] .liquid-orbs,
@@ -430,55 +435,50 @@
 .liquid-orb {
   position: absolute;
   border-radius: 999px;
-  filter: blur(72px);
-  opacity: 0.34;
-  will-change: transform;
-  animation: orbFloat 18s ease-in-out infinite alternate;
+  opacity: 0.3;
 }
 
 :root[data-resolved-theme="dark"] .liquid-orb {
-  opacity: 0.26;
+  opacity: 0.22;
 }
 
 .liquid-orb-1 {
-  width: 420px;
-  height: 420px;
-  top: -120px;
-  left: -80px;
-  background: radial-gradient(circle, #38bdf8 0%, rgba(56, 189, 248, 0) 70%);
+  width: 560px;
+  height: 560px;
+  top: -190px;
+  left: -150px;
+  background: radial-gradient(
+    circle,
+    rgba(56, 189, 248, 0.72) 0%,
+    rgba(56, 189, 248, 0.28) 38%,
+    rgba(56, 189, 248, 0) 70%
+  );
 }
 
 .liquid-orb-2 {
-  width: 460px;
-  height: 460px;
-  bottom: -150px;
-  right: -90px;
-  background: radial-gradient(circle, #818cf8 0%, rgba(129, 140, 248, 0) 70%);
-  animation-delay: -6s;
+  width: 600px;
+  height: 600px;
+  bottom: -220px;
+  right: -160px;
+  background: radial-gradient(
+    circle,
+    rgba(129, 140, 248, 0.72) 0%,
+    rgba(129, 140, 248, 0.26) 38%,
+    rgba(129, 140, 248, 0) 70%
+  );
 }
 
 .liquid-orb-3 {
-  width: 320px;
-  height: 320px;
-  top: 42%;
-  left: 36%;
-  background: radial-gradient(circle, #2dd4bf 0%, rgba(45, 212, 191, 0) 72%);
-  animation-delay: -11s;
-}
-
-@keyframes orbFloat {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  100% {
-    transform: translate3d(38px, -28px, 0) scale(1.08);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .liquid-orb {
-    animation: none;
-  }
+  width: 460px;
+  height: 460px;
+  top: 36%;
+  left: 32%;
+  background: radial-gradient(
+    circle,
+    rgba(45, 212, 191, 0.62) 0%,
+    rgba(45, 212, 191, 0.2) 38%,
+    rgba(45, 212, 191, 0) 72%
+  );
 }
 
 /* Primary glass chrome surface */
@@ -498,11 +498,20 @@
   border-color: var(--divider);
 }
 
+/* Lightweight translucent card (zero backdrop-filter cost for list items & nested modal cards) */
+.glass-card {
+  position: relative;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight-top), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
 /* High-readability content surface for code, diffs, commit graph */
 .glass-content {
   background: var(--glass-content-bg);
   border: 1px solid var(--divider);
   box-shadow: inset 0 1px 0 var(--glass-highlight-bottom);
+  contain: layout style;
 }
 
 /* Floating liquid glass (Command Palette, Modals, Popovers) */
@@ -537,11 +546,9 @@
   pointer-events: none;
 }
 
-/* Subtle SVG lens refraction opt-in on supported engines for static floating capsules */
-@supports (filter: url(#liquid-glass-refract)) {
-  :root[data-glass="liquid"] .glass-refract-rim {
-    filter: url(#liquid-glass-refract);
-  }
+/* Crisp GPU-only rim highlight (avoids CPU SVG feDisplacementMap rasterization during animations) */
+:root[data-glass="liquid"] .glass-refract-rim {
+  border-color: var(--glass-highlight-top);
 }
 
 /* Interactive pointer-reactive glass pill/button */
@@ -558,7 +565,7 @@
   box-shadow: inset 0 1px 0 var(--glass-highlight-top);
   color: var(--text-primary);
   cursor: pointer;
-  transition: background 140ms ease, transform 120ms ease, box-shadow 140ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
   overflow: hidden;
 }
 
@@ -624,7 +631,7 @@
   color: var(--text-primary);
   padding: 6px 10px;
   outline: none;
-  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .glass-input:focus {
@@ -643,7 +650,7 @@
   font-weight: 500;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .glass-pill-tab:hover {
@@ -660,122 +667,150 @@
 }
 
 /* ============================================================
- * Liquid Motion System (smooth panel, maximize, modal & toast animations)
+ * Liquid Motion System (100% GPU-composited transform & opacity)
+ * Zero per-frame width/height/grid/padding reflows.
  * ============================================================ */
 :root {
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-pop: cubic-bezier(0.16, 1, 0.3, 1);
-  --dur-panel: 260ms;
-  --dur-fast: 180ms;
+  --dur-panel: 170ms;
+  --dur-fast: 130ms;
 }
 
-/* Horizontal collapsible shells (App Sidebar & Conflict File List) */
+/* Horizontal collapsible shells (App Sidebar & Conflict File List)
+ * Single layout snap + GPU transform/opacity slide so main content never reflows mid-animation. */
 .sidebar-shell {
   width: 260px;
   flex-shrink: 0;
   overflow: hidden;
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-  will-change: width, opacity, transform;
-  transition:
-    width var(--dur-panel) var(--ease-spring),
-    opacity var(--dur-fast) ease,
-    transform var(--dur-panel) var(--ease-spring);
-}
-
-.sidebar-shell.collapsed {
-  width: 0;
-  opacity: 0;
-  transform: translate3d(-18px, 0, 0);
-  pointer-events: none;
+  contain: layout style;
 }
 
 .conflict-filelist-shell {
   width: 228px;
   flex-shrink: 0;
   overflow: hidden;
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-  will-change: width, opacity, transform;
-  transition:
-    width var(--dur-panel) var(--ease-spring),
-    opacity var(--dur-fast) ease,
-    transform var(--dur-panel) var(--ease-spring);
+  contain: layout style;
 }
 
-.conflict-filelist-shell.collapsed {
-  width: 0;
-  opacity: 0;
-  transform: translate3d(-14px, 0, 0);
+.slide-left-opening {
+  animation: slideLeftIn var(--dur-panel) var(--ease-spring) both;
+  will-change: transform, opacity;
+}
+
+.slide-left-closing {
+  position: absolute !important;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
   pointer-events: none;
+  animation: slideLeftOut var(--dur-panel) var(--ease-spring) forwards;
+  will-change: transform, opacity;
 }
 
-/* Vertical smooth collapse via CSS Grid rows (0fr <-> 1fr) */
-.collapse-v {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-  transition:
-    grid-template-rows var(--dur-panel) var(--ease-spring),
-    opacity var(--dur-fast) ease,
-    transform var(--dur-panel) var(--ease-spring);
+@keyframes slideLeftIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
-.collapse-v.collapsed {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transform: translate3d(0, -6px, 0);
-  pointer-events: none;
-}
-
-.collapse-v-inner {
-  min-height: 0;
-  overflow: hidden;
+@keyframes slideLeftOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-100%, 0, 0);
+  }
 }
 
 /* Collapsible bottom drawer (Base ancestor pane) */
 .drawer-bottom-shell {
   height: 24%;
   min-height: 130px;
-  opacity: 1;
   overflow: hidden;
-  transition:
-    height var(--dur-panel) var(--ease-spring),
-    min-height var(--dur-panel) var(--ease-spring),
-    opacity var(--dur-fast) ease;
+  contain: layout style;
 }
 
-.drawer-bottom-shell.collapsed {
-  height: 0 !important;
-  min-height: 0 !important;
-  opacity: 0;
-  border-top-width: 0 !important;
+.slide-bottom-opening {
+  animation: slideBottomIn var(--dur-panel) var(--ease-spring) both;
+  will-change: transform, opacity;
+}
+
+.slide-bottom-closing {
+  position: absolute !important;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
   pointer-events: none;
+  animation: slideBottomOut var(--dur-panel) var(--ease-spring) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes slideBottomIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes slideBottomOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+/* Sidebar accordion reveal (pure GPU opacity + translate3d, zero grid reflow) */
+.accordion-enter {
+  animation: accordionEnter 140ms var(--ease-spring) both;
+}
+
+@keyframes accordionEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 /* Rotating accordion chevrons */
 .chevron-rot {
-  transition: transform 200ms var(--ease-spring);
+  transition: transform 150ms var(--ease-spring);
 }
 
 .chevron-rot.open {
   transform: rotate(90deg);
 }
 
-/* Main view container padding & subtle entrance */
-.main-stage-wrap {
-  transition: padding var(--dur-panel) var(--ease-spring);
-}
-
+/* Main view container & subtle GPU entrance */
 .view-enter {
-  animation: viewEnter 210ms var(--ease-spring) both;
+  animation: viewEnter 150ms var(--ease-spring) both;
 }
 
 @keyframes viewEnter {
   from {
     opacity: 0;
-    transform: translate3d(0, 5px, 0);
+    transform: translate3d(0, 4px, 0);
   }
   to {
     opacity: 1;
@@ -785,11 +820,12 @@
 
 /* Floating modals & command palette */
 .modal-backdrop {
-  animation: modalBackdropIn 180ms ease-out both;
+  animation: modalBackdropIn 130ms ease-out both;
 }
 
 .modal-card {
-  animation: modalCardIn 220ms var(--ease-pop) both;
+  animation: modalCardIn 160ms var(--ease-pop) both;
+  will-change: transform, opacity;
 }
 
 @keyframes modalBackdropIn {
@@ -804,7 +840,7 @@
 @keyframes modalCardIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.96);
+    transform: translate3d(0, 8px, 0) scale(0.98);
   }
   to {
     opacity: 1;
@@ -814,13 +850,13 @@
 
 /* Toasts & banners */
 .toast-enter {
-  animation: toastSlideIn 240ms var(--ease-pop) both;
+  animation: toastSlideIn 180ms var(--ease-pop) both;
 }
 
 @keyframes toastSlideIn {
   from {
     opacity: 0;
-    transform: translate3d(16px, 8px, 0) scale(0.96);
+    transform: translate3d(12px, 6px, 0) scale(0.97);
   }
   to {
     opacity: 1;
@@ -829,13 +865,13 @@
 }
 
 .banner-enter {
-  animation: bannerSlideDown 220ms var(--ease-spring) both;
+  animation: bannerSlideDown 150ms var(--ease-spring) both;
 }
 
 @keyframes bannerSlideDown {
   from {
     opacity: 0;
-    transform: translate3d(0, -6px, 0);
+    transform: translate3d(0, -5px, 0);
   }
   to {
     opacity: 1;
@@ -843,27 +879,20 @@
   }
 }
 
-/* Conflict workbench elevation pulse on maximize */
-.conflict-workbench {
-  transition:
-    box-shadow var(--dur-panel) var(--ease-spring),
-    border-radius var(--dur-panel) var(--ease-spring);
-}
-
+/* Conflict workbench elevation on maximize (static shadow, no per-frame repaint transition) */
 .conflict-workbench.maximized {
   box-shadow: var(--glass-shadow-float);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-shell,
-  .conflict-filelist-shell,
-  .collapse-v,
-  .drawer-bottom-shell,
-  .chevron-rot,
-  .main-stage-wrap,
-  .conflict-workbench {
+  .chevron-rot {
     transition-duration: 0.01ms !important;
   }
+  .slide-left-opening,
+  .slide-left-closing,
+  .slide-bottom-opening,
+  .slide-bottom-closing,
+  .accordion-enter,
   .view-enter,
   .modal-backdrop,
   .modal-card,
