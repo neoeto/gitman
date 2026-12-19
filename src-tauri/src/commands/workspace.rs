@@ -6,6 +6,8 @@ use crate::git::runner::RunOptions;
 use crate::git::watch::RepoWatcher;
 use crate::state::AppState;
 use crate::window::effects::apply_window_glass;
+use serde::Serialize;
+use std::fs;
 use std::path::Path;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State, WebviewWindow};
@@ -41,10 +43,15 @@ pub fn update_preferences(
     state: State<'_, AppState>,
     preferences: Preferences,
 ) -> AppResult<Preferences> {
-    apply_window_glass(&window, &preferences.glass_mode, &preferences.theme);
-    {
+    let need_glass_update = {
         let mut cfg = state.config.write().unwrap();
+        let changed = cfg.preferences.glass_mode != preferences.glass_mode
+            || cfg.preferences.theme != preferences.theme;
         cfg.preferences = preferences.clone();
+        changed
+    };
+    if need_glass_update {
+        apply_window_glass(&window, &preferences.glass_mode, &preferences.theme);
     }
     state.save_config()?;
     Ok(preferences)
@@ -221,5 +228,199 @@ pub async fn clone_repository(
 pub fn cancel_job(state: State<'_, AppState>, job_id: String) {
     if let Some((_, token)) = state.active_jobs.remove(&job_id) {
         token.cancel();
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedBackgroundImage {
+    pub file_name: String,
+    pub data_url: String,
+}
+
+const MAX_BG_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+fn mime_for_ext(ext: &str) -> Option<&'static str> {
+    match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "bmp" => Some("image/bmp"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let has_b1 = i + 1 < input.len();
+        let has_b2 = i + 2 < input.len();
+        let b1 = if has_b1 { input[i + 1] as u32 } else { 0 };
+        let b2 = if has_b2 { input[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if has_b1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if has_b2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+fn is_safe_filename(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && name != "."
+}
+
+#[tauri::command]
+pub fn import_background_image(
+    state: State<'_, AppState>,
+    path: String,
+) -> AppResult<ImportedBackgroundImage> {
+    let src = Path::new(&path);
+    if !src.is_file() {
+        return Err(AppError::InvalidInput("Selected image file does not exist".into()));
+    }
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = mime_for_ext(&ext).ok_or_else(|| {
+        AppError::InvalidInput("Unsupported image format (use PNG, JPG, WebP, GIF, BMP, or AVIF)".into())
+    })?;
+
+    let meta = fs::metadata(src)?;
+    if meta.len() as usize > MAX_BG_IMAGE_BYTES {
+        return Err(AppError::InvalidInput("Background image exceeds 20 MB limit".into()));
+    }
+
+    let bytes = fs::read(src)?;
+    if bytes.len() > MAX_BG_IMAGE_BYTES {
+        return Err(AppError::InvalidInput("Background image exceeds 20 MB limit".into()));
+    }
+
+    let bg_dir = state.store.backgrounds_dir();
+    fs::create_dir_all(&bg_dir)?;
+
+    // Clean up previous custom.* files so the directory stays tidy
+    if let Ok(entries) = fs::read_dir(&bg_dir) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                if name.starts_with("custom.") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
+    let file_name = format!("custom.{}", ext);
+    let dest = bg_dir.join(&file_name);
+    fs::write(&dest, &bytes)?;
+
+    let data_url = format!("data:{};base64,{}", mime, encode_base64(&bytes));
+    Ok(ImportedBackgroundImage {
+        file_name,
+        data_url,
+    })
+}
+
+#[tauri::command]
+pub fn load_background_image(
+    state: State<'_, AppState>,
+    file_name: Option<String>,
+) -> AppResult<Option<ImportedBackgroundImage>> {
+    let bg_dir = state.store.backgrounds_dir();
+    if !bg_dir.is_dir() {
+        return Ok(None);
+    }
+
+    let resolved_name = if let Some(name) = file_name.filter(|s| !s.is_empty()) {
+        if !is_safe_filename(&name) {
+            return Ok(None);
+        }
+        name
+    } else {
+        let found = fs::read_dir(&bg_dir)
+            .ok()
+            .and_then(|entries| {
+                entries.flatten().find_map(|entry| {
+                    let fname = entry.file_name().to_str()?.to_string();
+                    if fname.starts_with("custom.") && entry.path().is_file() {
+                        Some(fname)
+                    } else {
+                        None
+                    }
+                })
+            });
+        match found {
+            Some(n) => n,
+            None => return Ok(None),
+        }
+    };
+
+    let target = bg_dir.join(&resolved_name);
+    if !target.is_file() {
+        return Ok(None);
+    }
+
+    let ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = match mime_for_ext(&ext) {
+        Some(m) => m,
+        None => return Ok(None),
+    };
+
+    let bytes = fs::read(&target)?;
+    if bytes.len() > MAX_BG_IMAGE_BYTES {
+        return Ok(None);
+    }
+    let data_url = format!("data:{};base64,{}", mime, encode_base64(&bytes));
+    Ok(Some(ImportedBackgroundImage {
+        file_name: resolved_name,
+        data_url,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{encode_base64, is_safe_filename};
+
+    #[test]
+    fn base64_encodes_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn safe_filename_rejects_traversal() {
+        assert!(is_safe_filename("custom.png"));
+        assert!(!is_safe_filename(""));
+        assert!(!is_safe_filename("../secret.png"));
+        assert!(!is_safe_filename("a/b.png"));
+        assert!(!is_safe_filename("a\\b.png"));
     }
 }

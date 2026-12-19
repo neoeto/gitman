@@ -262,6 +262,25 @@
   --glass-shadow-float: 0 18px 42px rgba(0, 0, 0, 0.22);
 }
 
+/* Keep custom global background visible in solid mode without blur cost */
+:root[data-glass="solid"][data-has-bg="true"] {
+  --glass-bg: rgba(255, 255, 255, 0.8);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.68);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.92);
+  --glass-content-bg: rgba(255, 255, 255, 0.9);
+  --glass-pill-bg: rgba(255, 255, 255, 0.72);
+  --glass-pill-hover: rgba(255, 255, 255, 0.9);
+}
+
+:root[data-glass="solid"][data-resolved-theme="dark"][data-has-bg="true"] {
+  --glass-bg: rgba(30, 41, 59, 0.78);
+  --glass-bg-subtle: rgba(15, 23, 42, 0.68);
+  --glass-bg-elevated: rgba(30, 41, 59, 0.92);
+  --glass-content-bg: rgba(11, 17, 32, 0.88);
+  --glass-pill-bg: rgba(30, 41, 59, 0.72);
+  --glass-pill-hover: rgba(51, 65, 85, 0.88);
+}
+
 /* OS Accessibility Guardrail */
 @media (prefers-reduced-transparency: reduce) {
   :root {
@@ -282,6 +301,116 @@
   width: 100%;
   background: var(--app-backdrop);
   overflow: hidden;
+}
+
+/* Global custom background layer (presets, solid colors, custom local images) */
+.app-bg-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.app-bg-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: opacity 240ms ease, filter 200ms ease, transform 200ms ease;
+}
+
+.app-bg-solid {
+  position: absolute;
+  inset: 0;
+  transition: background-color 220ms ease, opacity 240ms ease;
+}
+
+:root[data-has-bg="true"] .liquid-orbs {
+  display: none;
+}
+
+/* Settings background preset cards (matches clean macOS wallpaper card style) */
+.bg-preset-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 2px solid transparent;
+  background: var(--glass-content-bg);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), inset 0 0 0 1px var(--divider);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+}
+
+.bg-preset-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14), inset 0 0 0 1px var(--divider);
+}
+
+.bg-preset-card.active {
+  border-color: #16a34a;
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.22), 0 6px 16px rgba(22, 163, 74, 0.16);
+}
+
+.bg-preset-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+}
+
+.bg-preset-label {
+  padding: 6px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bg-check-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.bg-solid-swatch {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(15, 23, 42, 0.14);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
+}
+
+:root[data-resolved-theme="dark"] .bg-solid-swatch {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.bg-solid-swatch:hover {
+  transform: scale(1.1);
+}
+
+.bg-solid-swatch.active {
+  border-color: #16a34a;
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.3);
 }
 
 /* Ambient caustic refraction orbs (subtle, paused on blur or solid mode) */

@@ -2,6 +2,7 @@ export type GlassMode = "liquid" | "frosted" | "solid";
 export type ThemeMode = "system" | "light" | "dark";
 export type LangCode = "zh-CN" | "en-US";
 export type DiffMode = "unified" | "split";
+export type BackgroundKind = "default" | "preset" | "solid" | "image";
 export type MainView = "changes" | "history" | "worktrees" | "reflog" | "conflict";
 
 export interface RepoGroup {
@@ -36,6 +37,15 @@ export interface Preferences {
   ignoreWhitespace: boolean;
   fetchPrune: boolean;
   customGitPath: string | null;
+  backgroundKind: BackgroundKind;
+  backgroundValue: string | null;
+  backgroundOpacity: number;
+  backgroundBlur: number;
+}
+
+export interface ImportedBackgroundImage {
+  fileName: string;
+  dataUrl: string;
 }
 
 export interface WorkspaceConfig {

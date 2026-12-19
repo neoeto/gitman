@@ -65,6 +65,21 @@ impl Default for ThemeMode {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BackgroundKind {
+    Default,
+    Preset,
+    Solid,
+    Image,
+}
+
+impl Default for BackgroundKind {
+    fn default() -> Self {
+        Self::Default
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
@@ -84,6 +99,14 @@ pub struct Preferences {
     pub fetch_prune: bool,
     #[serde(default)]
     pub custom_git_path: Option<String>,
+    #[serde(default)]
+    pub background_kind: BackgroundKind,
+    #[serde(default)]
+    pub background_value: Option<String>,
+    #[serde(default = "default_bg_opacity")]
+    pub background_opacity: u8,
+    #[serde(default)]
+    pub background_blur: u8,
 }
 
 fn default_lang() -> String {
@@ -98,6 +121,9 @@ fn default_font_size() -> u16 {
 fn default_git_fetch_prune() -> bool {
     true
 }
+fn default_bg_opacity() -> u8 {
+    100
+}
 
 impl Default for Preferences {
     fn default() -> Self {
@@ -110,6 +136,10 @@ impl Default for Preferences {
             ignore_whitespace: false,
             fetch_prune: true,
             custom_git_path: None,
+            background_kind: BackgroundKind::Default,
+            background_value: None,
+            background_opacity: default_bg_opacity(),
+            background_blur: 0,
         }
     }
 }
@@ -183,5 +213,12 @@ impl ConfigStore {
         fs::write(&tmp, serialized)?;
         fs::rename(&tmp, &self.path)?;
         Ok(())
+    }
+
+    pub fn backgrounds_dir(&self) -> PathBuf {
+        self.path
+            .parent()
+            .map(|p| p.join("backgrounds"))
+            .unwrap_or_else(|| PathBuf::from("backgrounds"))
     }
 }

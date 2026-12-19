@@ -1,4 +1,4 @@
-import { onMount, Show, Switch, Match } from "solid-js";
+import { createMemo, onMount, Show, Switch, Match } from "solid-js";
 import {
   AlertTriangle,
   Cloud,
@@ -11,15 +11,18 @@ import {
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
+import { findGradientPreset } from "@/lib/backgrounds";
 import type { MainView } from "@/lib/types";
 import {
   activeRepoPath,
   activeView,
   attachSheen,
   conflictMaximized,
+  customBgImage,
   gitEnv,
   initApp,
   openPathAsTab,
+  prefs,
   repoStatus,
   setActiveView,
   setCloneModalOpen,
@@ -74,6 +77,26 @@ export default function App() {
   const isConflictFullScreen = () =>
     activeView() === "conflict" && conflictMaximized();
 
+  const activeBackground = createMemo(() => {
+    const p = prefs();
+    const opacity = Math.max(0.15, Math.min(1, (p.backgroundOpacity ?? 100) / 100));
+    const blur = Math.max(0, Math.min(24, p.backgroundBlur ?? 0));
+    if (p.backgroundKind === "preset") {
+      const preset = findGradientPreset(p.backgroundValue);
+      if (preset) {
+        return { kind: "image" as const, src: preset.svgDataUrl, opacity, blur };
+      }
+    } else if (p.backgroundKind === "solid" && p.backgroundValue) {
+      return { kind: "solid" as const, color: p.backgroundValue, opacity, blur: 0 };
+    } else if (p.backgroundKind === "image") {
+      const img = customBgImage();
+      if (img) {
+        return { kind: "image" as const, src: img.dataUrl, opacity, blur };
+      }
+    }
+    return null;
+  });
+
   const NavTab = (p: { view: MainView; label: string; icon: any; badge?: number; danger?: boolean }) => (
     <button
       class={`glass-pill-tab text-[12px] ${activeView() === p.view ? "active" : ""}`}
@@ -101,6 +124,38 @@ export default function App() {
   return (
     <div class="liquid-app-shell flex flex-col">
       <LiquidFilters />
+
+      {/* User-selected global background layer */}
+      <Show when={activeBackground()}>
+        {(bg) => (
+          <div class="app-bg-layer" aria-hidden="true">
+            <Show
+              when={bg().kind === "solid"}
+              fallback={
+                <img
+                  class="app-bg-media"
+                  src={(bg() as { kind: "image"; src: string }).src}
+                  alt=""
+                  draggable={false}
+                  style={{
+                    opacity: bg().opacity,
+                    filter: bg().blur > 0 ? `blur(${bg().blur}px)` : undefined,
+                    transform: bg().blur > 0 ? "scale(1.06)" : undefined,
+                  }}
+                />
+              }
+            >
+              <div
+                class="app-bg-solid"
+                style={{
+                  background: (bg() as { kind: "solid"; color: string }).color,
+                  opacity: bg().opacity,
+                }}
+              />
+            </Show>
+          </div>
+        )}
+      </Show>
 
       {/* Subtle ambient caustic light orbs for Liquid Glass depth */}
       <div class="liquid-orbs" aria-hidden="true">

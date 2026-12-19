@@ -6,6 +6,7 @@ import type {
   AppErrorPayload,
   GitEnvInfo,
   GraphRow,
+  ImportedBackgroundImage,
   MainView,
   OperationState,
   Preferences,
@@ -38,6 +39,10 @@ const defaultPrefs: Preferences = {
   ignoreWhitespace: false,
   fetchPrune: true,
   customGitPath: null,
+  backgroundKind: "default",
+  backgroundValue: null,
+  backgroundOpacity: 100,
+  backgroundBlur: 0,
 };
 
 export const [gitEnv, setGitEnv] = createSignal<GitEnvInfo | null>(null);
@@ -46,6 +51,7 @@ export const [repos, setRepos] = createSignal<RepoEntry[]>([]);
 export const [tabs, setTabs] = createSignal<TabEntry[]>([]);
 export const [activeTabId, setActiveTabId] = createSignal<string | null>(null);
 export const [prefs, setPrefs] = createSignal<Preferences>(defaultPrefs);
+export const [customBgImage, setCustomBgImage] = createSignal<ImportedBackgroundImage | null>(null);
 export const [activeView, setActiveView] = createSignal<MainView>("changes");
 
 // Active repository data
@@ -149,9 +155,29 @@ export function applyDomAppearance(p: Preferences) {
   root.setAttribute("data-glass", p.glassMode);
   root.setAttribute("data-theme", p.theme);
   root.setAttribute("lang", p.lang);
+  root.setAttribute("data-has-bg", p.backgroundKind !== "default" ? "true" : "false");
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
   const resolved = p.theme === "system" ? (prefersDark ? "dark" : "light") : p.theme;
   root.setAttribute("data-resolved-theme", resolved);
+}
+
+export async function importCustomBackground(filePath: string) {
+  try {
+    const imported = await ipc.importBackgroundImage(filePath);
+    setCustomBgImage(imported);
+    await updatePrefs({
+      backgroundKind: "image",
+      backgroundValue: imported.fileName,
+    });
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export function previewPrefs(patch: Partial<Preferences>) {
+  const next = { ...prefs(), ...patch };
+  setPrefs(next);
+  applyDomAppearance(next);
 }
 
 export async function updatePrefs(patch: Partial<Preferences>) {
@@ -176,6 +202,16 @@ export async function initApp() {
     const loadedPrefs = { ...defaultPrefs, ...(cfg.preferences || {}) };
     setPrefs(loadedPrefs);
     applyDomAppearance(loadedPrefs);
+
+    // Load any saved custom background image asynchronously
+    const bgFileName =
+      loadedPrefs.backgroundKind === "image" ? loadedPrefs.backgroundValue : null;
+    void ipc
+      .loadBackgroundImage(bgFileName)
+      .then((img) => {
+        if (img) setCustomBgImage(img);
+      })
+      .catch(() => {});
 
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
       applyDomAppearance(prefs());

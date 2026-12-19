@@ -4,8 +4,10 @@ import type {
   CommitDetail,
   ConflictContent,
   GitEnvInfo,
+  GraphRow,
   HistoryPage,
   HistoryQuery,
+  ImportedBackgroundImage,
   OperationState,
   ParsedDiff,
   Preferences,
@@ -61,6 +63,12 @@ export const ipc = {
       onProgress: makeChannel(onLine),
     }),
   cancelJob: (jobId: string) => invoke<void>("cancel_job", { jobId }),
+  importBackgroundImage: (path: string) =>
+    invoke<ImportedBackgroundImage>("import_background_image", { path }),
+  loadBackgroundImage: (fileName?: string | null) =>
+    invoke<ImportedBackgroundImage | null>("load_background_image", {
+      fileName: fileName ?? null,
+    }),
 
   // Status & staging
   getStatus: (repoPath: string) => invoke<RepoStatus>("get_status", { repoPath }),

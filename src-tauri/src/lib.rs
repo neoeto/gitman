@@ -38,6 +38,8 @@ pub fn run() {
             commands::workspace::init_repository,
             commands::workspace::clone_repository,
             commands::workspace::cancel_job,
+            commands::workspace::import_background_image,
+            commands::workspace::load_background_image,
             // Status, staging, diff, commit
             commands::status::get_status,
             commands::status::stage_files,

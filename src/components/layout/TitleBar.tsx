@@ -11,7 +11,6 @@ import {
   Plus,
   RefreshCw,
   Settings,
-  Sparkles,
   X,
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -34,7 +33,6 @@ import {
   switchTab,
   t,
   tabs,
-  updatePrefs,
 } from "@/stores/appStore";
 
 export function TitleBar() {
@@ -70,17 +68,6 @@ export function TitleBar() {
     await runWithProgress(t("push"), (jobId, push) =>
       ipc.pushBranch(jobId, p, null, null, false, !st?.upstream, false, push)
     );
-  };
-
-  const cycleGlass = () => {
-    const order = ["liquid", "frosted", "solid"] as const;
-    const next = order[(order.indexOf(prefs().glassMode) + 1) % order.length];
-    void updatePrefs({ glassMode: next });
-  };
-
-  const glassLabel = () => {
-    const m = prefs().glassMode;
-    return m === "liquid" ? t("glassLiquid") : m === "frosted" ? t("glassFrosted") : t("glassSolid");
   };
 
   return (
@@ -216,18 +203,6 @@ export function TitleBar() {
         >
           <Command size={12} />
           <span class="opacity-70">K</span>
-        </button>
-
-        <button
-          class="glass-btn !py-1 !px-2 text-[11.5px]"
-          title={`${t("glassMode")}: ${glassLabel()}`}
-          onClick={cycleGlass}
-          ref={attachSheen}
-        >
-          <Sparkles
-            size={12}
-            style={{ color: prefs().glassMode === "liquid" ? "var(--accent)" : undefined }}
-          />
         </button>
 
         <button
