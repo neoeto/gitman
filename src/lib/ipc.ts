@@ -1,0 +1,336 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type {
+  BlameLine,
+  CommitDetail,
+  ConflictContent,
+  GitEnvInfo,
+  HistoryPage,
+  HistoryQuery,
+  OperationState,
+  ParsedDiff,
+  Preferences,
+  RebaseStep,
+  RefItem,
+  ReflogEntry,
+  RemoteInfo,
+  RepoEntry,
+  RepoGroup,
+  RepoStatus,
+  StashItem,
+  TabEntry,
+  WorkspaceConfig,
+  WorktreeInfo,
+} from "./types";
+
+function makeChannel(onLine?: (line: string) => void): Channel<string> {
+  const ch = new Channel<string>();
+  if (onLine) {
+    ch.onmessage = onLine;
+  }
+  return ch;
+}
+
+export const ipc = {
+  // Workspace
+  getWorkspaceConfig: () => invoke<WorkspaceConfig>("get_workspace_config"),
+  getGitEnv: () => invoke<GitEnvInfo | null>("get_git_env"),
+  setCustomGitPath: (customPath: string | null) =>
+    invoke<GitEnvInfo>("set_custom_git_path", { customPath }),
+  updatePreferences: (preferences: Preferences) =>
+    invoke<Preferences>("update_preferences", { preferences }),
+  openRepository: (path: string, groupId?: string | null) =>
+    invoke<RepoEntry>("open_repository", { path, groupId: groupId ?? null }),
+  watchRepo: (path: string) => invoke<void>("watch_repo", { path }),
+  removeRepository: (path: string) => invoke<void>("remove_repository", { path }),
+  saveTabs: (tabs: TabEntry[], activeTabId: string | null) =>
+    invoke<void>("save_tabs", { tabs, activeTabId }),
+  saveGroups: (groups: RepoGroup[]) => invoke<void>("save_groups", { groups }),
+  updateRepoMeta: (path: string, groupId: string | null, favorite?: boolean) =>
+    invoke<void>("update_repo_meta", { path, groupId, favorite: favorite ?? null }),
+  initRepository: (path: string) => invoke<string>("init_repository", { path }),
+  cloneRepository: (
+    jobId: string,
+    url: string,
+    targetDir: string,
+    onLine?: (line: string) => void
+  ) =>
+    invoke<string>("clone_repository", {
+      jobId,
+      url,
+      targetDir,
+      onProgress: makeChannel(onLine),
+    }),
+  cancelJob: (jobId: string) => invoke<void>("cancel_job", { jobId }),
+
+  // Status & staging
+  getStatus: (repoPath: string) => invoke<RepoStatus>("get_status", { repoPath }),
+  stageFiles: (repoPath: string, paths: string[]) =>
+    invoke<void>("stage_files", { repoPath, paths }),
+  stageAll: (repoPath: string) => invoke<void>("stage_all", { repoPath }),
+  unstageFiles: (repoPath: string, paths: string[]) =>
+    invoke<void>("unstage_files", { repoPath, paths }),
+  unstageAll: (repoPath: string) => invoke<void>("unstage_all", { repoPath }),
+  discardFiles: (
+    repoPath: string,
+    trackedPaths: string[],
+    untrackedPaths: string[]
+  ) => invoke<void>("discard_files", { repoPath, trackedPaths, untrackedPaths }),
+  getFileDiff: (
+    repoPath: string,
+    filePath: string,
+    staged: boolean,
+    untracked: boolean,
+    ignoreWhitespace: boolean,
+    contextLines = 3
+  ) =>
+    invoke<ParsedDiff>("get_file_diff", {
+      repoPath,
+      filePath,
+      staged,
+      untracked,
+      ignoreWhitespace,
+      contextLines,
+    }),
+  getCommitFileDiff: (
+    repoPath: string,
+    oid: string,
+    filePath: string,
+    ignoreWhitespace: boolean,
+    contextLines = 3
+  ) =>
+    invoke<ParsedDiff>("get_commit_file_diff", {
+      repoPath,
+      oid,
+      filePath,
+      ignoreWhitespace,
+      contextLines,
+    }),
+  applyHunkOrLines: (
+    repoPath: string,
+    filePath: string,
+    staged: boolean,
+    hunkIndex: number,
+    selectedLineIndices: number[],
+    action: "stage" | "unstage" | "discard"
+  ) =>
+    invoke<void>("apply_hunk_or_lines", {
+      repoPath,
+      filePath,
+      staged,
+      hunkIndex,
+      selectedLineIndices,
+      action,
+    }),
+  commitChanges: (
+    repoPath: string,
+    message: string,
+    amend: boolean,
+    signOff: boolean,
+    noVerify: boolean
+  ) =>
+    invoke<string>("commit_changes", {
+      repoPath,
+      message,
+      amend,
+      signOff,
+      noVerify,
+    }),
+  getLastCommitMessage: (repoPath: string) =>
+    invoke<string>("get_last_commit_message", { repoPath }),
+
+  // History & blame
+  getHistoryPage: (repoPath: string, query: HistoryQuery) =>
+    invoke<HistoryPage>("get_history_page", { repoPath, query }),
+  getCommitInfo: (repoPath: string, oid: string) =>
+    invoke<CommitDetail>("get_commit_info", { repoPath, oid }),
+  getBlame: (repoPath: string, filePath: string, rev?: string | null) =>
+    invoke<BlameLine[]>("get_blame", { repoPath, filePath, rev: rev ?? null }),
+  readFileContent: (repoPath: string, filePath: string, rev?: string | null) =>
+    invoke<string>("read_file_content", { repoPath, filePath, rev: rev ?? null }),
+
+  // Refs, remotes, stash
+  listRefs: (repoPath: string) => invoke<RefItem[]>("list_refs", { repoPath }),
+  listRemotes: (repoPath: string) => invoke<RemoteInfo[]>("list_remotes", { repoPath }),
+  addRemote: (repoPath: string, name: string, url: string) =>
+    invoke<void>("add_remote", { repoPath, name, url }),
+  setRemoteUrl: (repoPath: string, name: string, url: string) =>
+    invoke<void>("set_remote_url", { repoPath, name, url }),
+  removeRemote: (repoPath: string, name: string) =>
+    invoke<void>("remove_remote", { repoPath, name }),
+  createBranch: (
+    repoPath: string,
+    name: string,
+    startPoint?: string | null,
+    checkout = true
+  ) =>
+    invoke<void>("create_branch", {
+      repoPath,
+      name,
+      startPoint: startPoint ?? null,
+      checkout,
+    }),
+  checkoutBranch: (repoPath: string, target: string, isRemote: boolean) =>
+    invoke<void>("checkout_branch", { repoPath, target, isRemote }),
+  renameBranch: (repoPath: string, oldName: string, newName: string) =>
+    invoke<void>("rename_branch", { repoPath, oldName, newName }),
+  deleteBranch: (repoPath: string, name: string, force: boolean, isRemote: boolean) =>
+    invoke<void>("delete_branch", { repoPath, name, force, isRemote }),
+  mergeBranch: (repoPath: string, source: string, noFf: boolean, ffOnly: boolean) =>
+    invoke<string>("merge_branch", { repoPath, source, noFf, ffOnly }),
+  createTag: (
+    repoPath: string,
+    name: string,
+    target?: string | null,
+    message?: string | null
+  ) =>
+    invoke<void>("create_tag", {
+      repoPath,
+      name,
+      target: target ?? null,
+      message: message ?? null,
+    }),
+  deleteTag: (repoPath: string, name: string) =>
+    invoke<void>("delete_tag", { repoPath, name }),
+  pushTag: (repoPath: string, remote: string, name: string) =>
+    invoke<void>("push_tag", { repoPath, remote, name }),
+  fetchRemote: (
+    jobId: string,
+    repoPath: string,
+    remote: string | null,
+    prune: boolean,
+    onLine?: (line: string) => void
+  ) =>
+    invoke<void>("fetch_remote", {
+      jobId,
+      repoPath,
+      remote,
+      prune,
+      onProgress: makeChannel(onLine),
+    }),
+  pullBranch: (
+    jobId: string,
+    repoPath: string,
+    strategy: "ff-only" | "merge" | "rebase",
+    onLine?: (line: string) => void
+  ) =>
+    invoke<void>("pull_branch", {
+      jobId,
+      repoPath,
+      strategy,
+      onProgress: makeChannel(onLine),
+    }),
+  pushBranch: (
+    jobId: string,
+    repoPath: string,
+    remote: string | null,
+    branch: string | null,
+    forceWithLease: boolean,
+    setUpstream: boolean,
+    tags: boolean,
+    onLine?: (line: string) => void
+  ) =>
+    invoke<void>("push_branch", {
+      jobId,
+      repoPath,
+      remote,
+      branch,
+      forceWithLease,
+      setUpstream,
+      tags,
+      onProgress: makeChannel(onLine),
+    }),
+  listStashes: (repoPath: string) => invoke<StashItem[]>("list_stashes", { repoPath }),
+  saveStash: (
+    repoPath: string,
+    message: string | null,
+    includeUntracked: boolean,
+    keepIndex: boolean
+  ) =>
+    invoke<void>("save_stash", {
+      repoPath,
+      message,
+      includeUntracked,
+      keepIndex,
+    }),
+  applyStash: (repoPath: string, refName: string, pop: boolean) =>
+    invoke<void>("apply_stash", { repoPath, refName, pop }),
+  dropStash: (repoPath: string, refName: string) =>
+    invoke<void>("drop_stash", { repoPath, refName }),
+  stashToBranch: (repoPath: string, branchName: string, refName: string) =>
+    invoke<void>("stash_to_branch", { repoPath, branchName, refName }),
+  showStashDiff: (repoPath: string, refName: string) =>
+    invoke<ParsedDiff>("show_stash_diff", { repoPath, refName }),
+
+  // Worktrees
+  listWorktrees: (repoPath: string) =>
+    invoke<WorktreeInfo[]>("list_worktrees", { repoPath }),
+  addWorktree: (
+    repoPath: string,
+    targetPath: string,
+    branch: string | null,
+    newBranch: string | null,
+    startPoint: string | null,
+    detach: boolean
+  ) =>
+    invoke<void>("add_worktree", {
+      repoPath,
+      targetPath,
+      branch,
+      newBranch,
+      startPoint,
+      detach,
+    }),
+  removeWorktree: (repoPath: string, targetPath: string, force: boolean) =>
+    invoke<void>("remove_worktree", { repoPath, targetPath, force }),
+  lockWorktree: (repoPath: string, targetPath: string, reason: string | null) =>
+    invoke<void>("lock_worktree", { repoPath, targetPath, reason }),
+  unlockWorktree: (repoPath: string, targetPath: string) =>
+    invoke<void>("unlock_worktree", { repoPath, targetPath }),
+  moveWorktree: (repoPath: string, oldPath: string, newPath: string) =>
+    invoke<void>("move_worktree", { repoPath, oldPath, newPath }),
+  pruneWorktrees: (repoPath: string) => invoke<string>("prune_worktrees", { repoPath }),
+  repairWorktrees: (repoPath: string, paths: string[]) =>
+    invoke<string>("repair_worktrees", { repoPath, paths }),
+
+  // Conflicts & operations
+  getOperationState: (repoPath: string) =>
+    invoke<OperationState>("get_operation_state", { repoPath }),
+  getConflictContent: (repoPath: string, filePath: string) =>
+    invoke<ConflictContent>("get_conflict_content", { repoPath, filePath }),
+  resolveConflict: (
+    repoPath: string,
+    filePath: string,
+    content: string | null,
+    deleteFile: boolean
+  ) => invoke<void>("resolve_conflict", { repoPath, filePath, content, deleteFile }),
+  runOperationAction: (
+    repoPath: string,
+    kind: string,
+    action: "continue" | "skip" | "abort"
+  ) => invoke<string>("run_operation_action", { repoPath, kind, action }),
+  openExternalMergetool: (repoPath: string, filePath: string) =>
+    invoke<void>("open_external_mergetool", { repoPath, filePath }),
+
+  // Rebase, cherry-pick, revert, reset, reflog
+  getRebaseCommits: (repoPath: string, ontoRef: string) =>
+    invoke<RebaseStep[]>("get_rebase_commits", { repoPath, ontoRef }),
+  executeInteractiveRebase: (
+    repoPath: string,
+    ontoRef: string,
+    steps: RebaseStep[]
+  ) => invoke<string>("execute_interactive_rebase", { repoPath, ontoRef, steps }),
+  rebaseOnto: (repoPath: string, upstream: string) =>
+    invoke<string>("rebase_onto", { repoPath, upstream }),
+  cherryPick: (
+    repoPath: string,
+    oids: string[],
+    noCommit: boolean,
+    recordOrigin: boolean
+  ) => invoke<string>("cherry_pick", { repoPath, oids, noCommit, recordOrigin }),
+  revertCommit: (repoPath: string, oid: string, noCommit: boolean) =>
+    invoke<string>("revert_commit", { repoPath, oid, noCommit }),
+  resetTo: (repoPath: string, target: string, mode: "soft" | "mixed" | "hard") =>
+    invoke<void>("reset_to", { repoPath, target, mode }),
+  getReflog: (repoPath: string, targetRef: string | null, limit = 200) =>
+    invoke<ReflogEntry[]>("get_reflog", { repoPath, targetRef, limit }),
+};

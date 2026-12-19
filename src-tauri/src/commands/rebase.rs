@@ -1,0 +1,92 @@
+use crate::error::AppResult;
+use crate::git::ops_rebase::{self, RebaseStep};
+use crate::git::parse::ReflogEntry;
+use crate::state::AppState;
+use std::path::Path;
+use tauri::State;
+
+#[tauri::command]
+pub async fn get_rebase_commits(
+    state: State<'_, AppState>,
+    repo_path: String,
+    onto_ref: String,
+) -> AppResult<Vec<RebaseStep>> {
+    let runner = state.runner()?;
+    ops_rebase::get_rebase_commits(&runner, Path::new(&repo_path), &onto_ref).await
+}
+
+#[tauri::command]
+pub async fn execute_interactive_rebase(
+    state: State<'_, AppState>,
+    repo_path: String,
+    onto_ref: String,
+    steps: Vec<RebaseStep>,
+) -> AppResult<String> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::execute_interactive_rebase(&runner, Path::new(&repo_path), &onto_ref, &steps).await
+}
+
+#[tauri::command]
+pub async fn rebase_onto(
+    state: State<'_, AppState>,
+    repo_path: String,
+    upstream: String,
+) -> AppResult<String> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::rebase_onto(&runner, Path::new(&repo_path), &upstream).await
+}
+
+#[tauri::command]
+pub async fn cherry_pick(
+    state: State<'_, AppState>,
+    repo_path: String,
+    oids: Vec<String>,
+    no_commit: bool,
+    record_origin: bool,
+) -> AppResult<String> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::cherry_pick(&runner, Path::new(&repo_path), &oids, no_commit, record_origin).await
+}
+
+#[tauri::command]
+pub async fn revert_commit(
+    state: State<'_, AppState>,
+    repo_path: String,
+    oid: String,
+    no_commit: bool,
+) -> AppResult<String> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::revert_commit(&runner, Path::new(&repo_path), &oid, no_commit).await
+}
+
+#[tauri::command]
+pub async fn reset_to(
+    state: State<'_, AppState>,
+    repo_path: String,
+    target: String,
+    mode: String,
+) -> AppResult<()> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::reset_to(&runner, Path::new(&repo_path), &target, &mode).await
+}
+
+#[tauri::command]
+pub async fn get_reflog(
+    state: State<'_, AppState>,
+    repo_path: String,
+    target_ref: Option<String>,
+    limit: usize,
+) -> AppResult<Vec<ReflogEntry>> {
+    let runner = state.runner()?;
+    ops_rebase::get_reflog(&runner, Path::new(&repo_path), target_ref.as_deref(), limit).await
+}

@@ -1,0 +1,79 @@
+name: Release Build & Size Gate
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            ext: dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            ext: dmg
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: exe
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            ext: exe
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck & build frontend
+        run: pnpm typecheck && pnpm build
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri bundle
+        uses: tauri-apps/tauri-action@v0
+        with:
+          args: --target ${{ matrix.target }}
+
+      - name: Enforce <= 20 MB installer size gate
+        shell: bash
+        run: |
+          MAX_BYTES=20971520
+          BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle"
+          FOUND=0
+          while IFS= read -r -d '' file; do
+            FOUND=1
+            SIZE=$(wc -c < "$file")
+            echo "$file -> $SIZE bytes ($(( SIZE / 1024 / 1024 )) MB)"
+            if [ "$SIZE" -gt "$MAX_BYTES" ]; then
+              echo "::error::Installer $file exceeds 20 MB limit ($SIZE > $MAX_BYTES)!"
+              exit 1
+            fi
+          done < <(find "$BUNDLE_DIR" -type f \( -name "*.dmg" -o -name "*.exe" -o -name "*.msi" \) -print0)
+          if [ "$FOUND" -eq 0 ]; then
+            echo "::warning::No installer artifacts found in $BUNDLE_DIR"
+          fi

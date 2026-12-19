@@ -1,0 +1,107 @@
+pub mod commands;
+pub mod config;
+pub mod error;
+pub mod git;
+pub mod state;
+pub mod window;
+
+use state::AppState;
+use tauri::Manager;
+use window::effects::apply_window_glass;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app_state = AppState::init().expect("Failed to initialize GitMan state");
+    let init_prefs = app_state.config.read().unwrap().preferences.clone();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(app_state)
+        .setup(move |app| {
+            if let Some(win) = app.get_webview_window("main") {
+                apply_window_glass(&win, &init_prefs.glass_mode, &init_prefs.theme);
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            // Workspace & prefs
+            commands::workspace::get_workspace_config,
+            commands::workspace::get_git_env,
+            commands::workspace::set_custom_git_path,
+            commands::workspace::update_preferences,
+            commands::workspace::open_repository,
+            commands::workspace::watch_repo,
+            commands::workspace::remove_repository,
+            commands::workspace::save_tabs,
+            commands::workspace::save_groups,
+            commands::workspace::update_repo_meta,
+            commands::workspace::init_repository,
+            commands::workspace::clone_repository,
+            commands::workspace::cancel_job,
+            // Status, staging, diff, commit
+            commands::status::get_status,
+            commands::status::stage_files,
+            commands::status::stage_all,
+            commands::status::unstage_files,
+            commands::status::unstage_all,
+            commands::status::discard_files,
+            commands::status::get_file_diff,
+            commands::status::get_commit_file_diff,
+            commands::status::apply_hunk_or_lines,
+            commands::status::commit_changes,
+            commands::status::get_last_commit_message,
+            // History & blame
+            commands::history::get_history_page,
+            commands::history::get_commit_info,
+            commands::history::get_blame,
+            commands::history::read_file_content,
+            // Refs, remotes, stash
+            commands::refs::list_refs,
+            commands::refs::list_remotes,
+            commands::refs::add_remote,
+            commands::refs::set_remote_url,
+            commands::refs::remove_remote,
+            commands::refs::create_branch,
+            commands::refs::checkout_branch,
+            commands::refs::rename_branch,
+            commands::refs::delete_branch,
+            commands::refs::merge_branch,
+            commands::refs::create_tag,
+            commands::refs::delete_tag,
+            commands::refs::push_tag,
+            commands::refs::fetch_remote,
+            commands::refs::pull_branch,
+            commands::refs::push_branch,
+            commands::refs::list_stashes,
+            commands::refs::save_stash,
+            commands::refs::apply_stash,
+            commands::refs::drop_stash,
+            commands::refs::stash_to_branch,
+            commands::refs::show_stash_diff,
+            // Worktrees
+            commands::worktree::list_worktrees,
+            commands::worktree::add_worktree,
+            commands::worktree::remove_worktree,
+            commands::worktree::lock_worktree,
+            commands::worktree::unlock_worktree,
+            commands::worktree::move_worktree,
+            commands::worktree::prune_worktrees,
+            commands::worktree::repair_worktrees,
+            // Conflicts & operations
+            commands::conflict::get_operation_state,
+            commands::conflict::get_conflict_content,
+            commands::conflict::resolve_conflict,
+            commands::conflict::run_operation_action,
+            commands::conflict::open_external_mergetool,
+            // Rebase, cherry-pick, revert, reset, reflog
+            commands::rebase::get_rebase_commits,
+            commands::rebase::execute_interactive_rebase,
+            commands::rebase::rebase_onto,
+            commands::rebase::cherry_pick,
+            commands::rebase::revert_commit,
+            commands::rebase::reset_to,
+            commands::rebase::get_reflog,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running GitMan");
+}

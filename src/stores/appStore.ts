@@ -1,0 +1,415 @@
+import { createSignal } from "solid-js";
+import { listen } from "@tauri-apps/api/event";
+import { ipc } from "@/lib/ipc";
+import { tr, type I18nKey } from "@/lib/i18n";
+import type {
+  AppErrorPayload,
+  GitEnvInfo,
+  GraphRow,
+  MainView,
+  OperationState,
+  Preferences,
+  RefItem,
+  ReflogEntry,
+  RemoteInfo,
+  RepoChangedEvent,
+  RepoEntry,
+  RepoGroup,
+  RepoStatus,
+  StashItem,
+  TabEntry,
+  WorktreeInfo,
+} from "@/lib/types";
+
+export interface ToastItem {
+  id: number;
+  kind: "info" | "success" | "warning" | "error";
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+const defaultPrefs: Preferences = {
+  theme: "system",
+  glassMode: "liquid",
+  lang: "zh-CN",
+  diffMode: "unified",
+  fontSize: 12,
+  ignoreWhitespace: false,
+  fetchPrune: true,
+  customGitPath: null,
+};
+
+export const [gitEnv, setGitEnv] = createSignal<GitEnvInfo | null>(null);
+export const [groups, setGroups] = createSignal<RepoGroup[]>([]);
+export const [repos, setRepos] = createSignal<RepoEntry[]>([]);
+export const [tabs, setTabs] = createSignal<TabEntry[]>([]);
+export const [activeTabId, setActiveTabId] = createSignal<string | null>(null);
+export const [prefs, setPrefs] = createSignal<Preferences>(defaultPrefs);
+export const [activeView, setActiveView] = createSignal<MainView>("changes");
+
+// Active repository data
+export const [repoStatus, setRepoStatus] = createSignal<RepoStatus | null>(null);
+export const [refs, setRefs] = createSignal<RefItem[]>([]);
+export const [remotes, setRemotes] = createSignal<RemoteInfo[]>([]);
+export const [stashes, setStashes] = createSignal<StashItem[]>([]);
+export const [worktrees, setWorktrees] = createSignal<WorktreeInfo[]>([]);
+export const [opState, setOpState] = createSignal<OperationState>({
+  kind: "none",
+  message: null,
+  step: null,
+  totalSteps: null,
+  headName: null,
+});
+export const [historyRows, setHistoryRows] = createSignal<GraphRow[]>([]);
+export const [historyHasMore, setHistoryHasMore] = createSignal(false);
+export const [historyScope, setHistoryScope] = createSignal<string>("all");
+export const [historySearch, setHistorySearch] = createSignal<string>("");
+export const [historyAuthor, setHistoryAuthor] = createSignal<string>("");
+export const [historyFileFilter, setHistoryFileFilter] = createSignal<string>("");
+export const [reflogEntries, setReflogEntries] = createSignal<ReflogEntry[]>([]);
+export const [busyTask, setBusyTask] = createSignal<{ id: string; label: string; lines: string[] } | null>(null);
+
+// Modals & UI
+export const [toasts, setToasts] = createSignal<ToastItem[]>([]);
+export const [paletteOpen, setPaletteOpen] = createSignal(false);
+export const [settingsOpen, setSettingsOpen] = createSignal(false);
+export const [cloneModalOpen, setCloneModalOpen] = createSignal(false);
+export const [addWtModalOpen, setAddWtModalOpen] = createSignal(false);
+export const [rebaseModalOnto, setRebaseModalOnto] = createSignal<string | null>(null);
+export const [blameTarget, setBlameTarget] = createSignal<{ filePath: string; rev?: string | null } | null>(null);
+export const [activeConflictFile, setActiveConflictFile] = createSignal<string | null>(null);
+
+let toastSeq = 1;
+export function notify(
+  kind: ToastItem["kind"],
+  message: string,
+  actionLabel?: string,
+  onAction?: () => void
+) {
+  const id = toastSeq++;
+  setToasts((prev) => [...prev.slice(-4), { id, kind, message, actionLabel, onAction }]);
+  setTimeout(() => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, kind === "error" ? 6500 : 3800);
+}
+
+export function dismissToast(id: number) {
+  setToasts((prev) => prev.filter((t) => t.id !== id));
+}
+
+export function t(key: I18nKey): string {
+  return tr(prefs().lang, key);
+}
+
+export function activeTab(): TabEntry | undefined {
+  const id = activeTabId();
+  return tabs().find((item) => item.id === id);
+}
+
+export function activeRepoPath(): string | null {
+  return activeTab()?.path ?? null;
+}
+
+export function parseErr(err: unknown): AppErrorPayload {
+  if (err && typeof err === "object" && "message" in err && "kind" in err) {
+    return err as AppErrorPayload;
+  }
+  return { kind: "internal", message: String(err) };
+}
+
+export function handleError(err: unknown) {
+  const parsed = parseErr(err);
+  if (parsed.kind === "branch_in_use" && parsed.worktree_path && parsed.branch) {
+    const targetPath = parsed.worktree_path;
+    const branchName = parsed.branch;
+    notify(
+      "warning",
+      prefs().lang === "zh-CN"
+        ? `分支 '${branchName}' 已在另一工作树检出`
+        : `Branch '${branchName}' is already checked out in another worktree`,
+      prefs().lang === "zh-CN" ? "一键跳转" : "Jump",
+      () => {
+        void openPathAsTab(targetPath, true);
+      }
+    );
+    return;
+  }
+  if (parsed.kind === "cancelled") {
+    notify("info", prefs().lang === "zh-CN" ? "操作已取消" : "Operation cancelled");
+    return;
+  }
+  notify("error", parsed.message);
+}
+
+export function applyDomAppearance(p: Preferences) {
+  const root = document.documentElement;
+  root.setAttribute("data-glass", p.glassMode);
+  root.setAttribute("data-theme", p.theme);
+  root.setAttribute("lang", p.lang);
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const resolved = p.theme === "system" ? (prefersDark ? "dark" : "light") : p.theme;
+  root.setAttribute("data-resolved-theme", resolved);
+}
+
+export async function updatePrefs(patch: Partial<Preferences>) {
+  const next = { ...prefs(), ...patch };
+  setPrefs(next);
+  applyDomAppearance(next);
+  try {
+    await ipc.updatePreferences(next);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function initApp() {
+  try {
+    const [env, cfg] = await Promise.all([ipc.getGitEnv(), ipc.getWorkspaceConfig()]);
+    setGitEnv(env);
+    setGroups(cfg.groups || []);
+    setRepos(cfg.repos || []);
+    setTabs(cfg.tabs || []);
+    setActiveTabId(cfg.activeTabId || null);
+    const loadedPrefs = { ...defaultPrefs, ...(cfg.preferences || {}) };
+    setPrefs(loadedPrefs);
+    applyDomAppearance(loadedPrefs);
+
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      applyDomAppearance(prefs());
+    });
+
+    window.addEventListener("blur", () => document.body.classList.add("window-inactive"));
+    window.addEventListener("focus", () => document.body.classList.remove("window-inactive"));
+
+    // Keyboard shortcuts
+    window.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+      } else if (e.key === "Escape") {
+        setPaletteOpen(false);
+        setSettingsOpen(false);
+        setCloneModalOpen(false);
+        setAddWtModalOpen(false);
+        setRebaseModalOnto(null);
+      }
+    });
+
+    // Live file system watcher event
+    await listen<RepoChangedEvent>("repo-changed", (ev) => {
+      const cur = activeRepoPath();
+      if (!cur || ev.payload.path !== cur) return;
+      if (ev.payload.statusChanged) {
+        void refreshStatusAndOp(cur);
+      }
+      if (ev.payload.refsChanged) {
+        void refreshRefsAndStashes(cur);
+        if (activeView() === "history") {
+          void loadHistory(true);
+        }
+      }
+      if (ev.payload.worktreesChanged) {
+        void refreshWorktrees(cur);
+      }
+    });
+
+    const curPath = activeRepoPath();
+    if (curPath) {
+      void ipc.watchRepo(curPath).catch(() => {});
+      await refreshAllActiveRepo();
+    }
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function openPathAsTab(path: string, isWorktree = false) {
+  try {
+    const entry = await ipc.openRepository(path);
+    const cfg = await ipc.getWorkspaceConfig();
+    setRepos(cfg.repos);
+
+    const existing = tabs().find((tab) => tab.path === entry.path);
+    let nextTabs = tabs();
+    let nextActive: string;
+    if (existing) {
+      nextActive = existing.id;
+    } else {
+      const label = entry.path.split(/[\\/]/).filter(Boolean).pop() || entry.name;
+      const newTab: TabEntry = {
+        id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        path: entry.path,
+        label,
+        isWorktree: isWorktree || entry.path !== entry.commonDir.replace(/[\\/]\.git$/, ""),
+      };
+      nextTabs = [...tabs(), newTab];
+      nextActive = newTab.id;
+    }
+    setTabs(nextTabs);
+    setActiveTabId(nextActive);
+    await ipc.saveTabs(nextTabs, nextActive);
+    await ipc.watchRepo(entry.path);
+    await refreshAllActiveRepo();
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function switchTab(tabId: string) {
+  if (tabId === activeTabId()) return;
+  const target = tabs().find((x) => x.id === tabId);
+  if (!target) return;
+  setActiveTabId(tabId);
+  await ipc.saveTabs(tabs(), tabId);
+  void ipc.watchRepo(target.path).catch(() => {});
+  await refreshAllActiveRepo();
+}
+
+export async function closeTab(tabId: string) {
+  const remaining = tabs().filter((x) => x.id !== tabId);
+  setTabs(remaining);
+  let nextId = activeTabId();
+  if (nextId === tabId) {
+    nextId = remaining[0]?.id ?? null;
+    setActiveTabId(nextId);
+  }
+  await ipc.saveTabs(remaining, nextId);
+  if (nextId) {
+    await refreshAllActiveRepo();
+  } else {
+    setRepoStatus(null);
+    setRefs([]);
+    setWorktrees([]);
+    setHistoryRows([]);
+  }
+}
+
+export async function refreshStatusAndOp(path?: string) {
+  const p = path ?? activeRepoPath();
+  if (!p) return;
+  try {
+    const [st, op] = await Promise.all([ipc.getStatus(p), ipc.getOperationState(p)]);
+    setRepoStatus(st);
+    setOpState(op);
+    if (st.conflicted.length > 0 && !activeConflictFile()) {
+      setActiveConflictFile(st.conflicted[0].path);
+    }
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function refreshRefsAndStashes(path?: string) {
+  const p = path ?? activeRepoPath();
+  if (!p) return;
+  try {
+    const [r, rem, st] = await Promise.all([
+      ipc.listRefs(p),
+      ipc.listRemotes(p),
+      ipc.listStashes(p),
+    ]);
+    setRefs(r);
+    setRemotes(rem);
+    setStashes(st);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function refreshWorktrees(path?: string) {
+  const p = path ?? activeRepoPath();
+  if (!p) return;
+  try {
+    const wts = await ipc.listWorktrees(p);
+    setWorktrees(wts);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function loadHistory(reset = true) {
+  const p = activeRepoPath();
+  if (!p) return;
+  try {
+    const skip = reset ? 0 : historyRows().length;
+    const page = await ipc.getHistoryPage(p, {
+      limit: 300,
+      skip,
+      scope: historyScope(),
+      search: historySearch() || null,
+      author: historyAuthor() || null,
+      filePath: historyFileFilter() || null,
+    });
+    if (reset) {
+      setHistoryRows(page.rows);
+    } else {
+      setHistoryRows((prev) => [...prev, ...page.rows]);
+    }
+    setHistoryHasMore(page.hasMore);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function loadReflog() {
+  const p = activeRepoPath();
+  if (!p) return;
+  try {
+    const list = await ipc.getReflog(p, null, 200);
+    setReflogEntries(list);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function refreshAllActiveRepo() {
+  const p = activeRepoPath();
+  if (!p) return;
+  await Promise.all([
+    refreshStatusAndOp(p),
+    refreshRefsAndStashes(p),
+    refreshWorktrees(p),
+    loadHistory(true),
+  ]);
+  if (activeView() === "reflog") {
+    void loadReflog();
+  }
+}
+
+export function attachSheen(el: HTMLElement | undefined) {
+  if (!el) return;
+  let raf = 0;
+  el.addEventListener("pointermove", (e) => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const rect = el.getBoundingClientRect();
+      el.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+      el.style.setProperty("--my", `${e.clientY - rect.top}px`);
+    });
+  });
+}
+
+export async function runWithProgress(label: string, fn: (jobId: string, pushLine: (l: string) => void) => Promise<void>) {
+  const jobId = `job-${Date.now()}`;
+  setBusyTask({ id: jobId, label, lines: [] });
+  try {
+    await fn(jobId, (line) => {
+      setBusyTask((cur) =>
+        cur && cur.id === jobId
+          ? { ...cur, lines: [...cur.lines.slice(-30), line] }
+          : cur
+      );
+    });
+    notify("success", `${label} ✓`);
+    await refreshAllActiveRepo();
+  } catch (err) {
+    handleError(err);
+  } finally {
+    setBusyTask(null);
+  }
+}

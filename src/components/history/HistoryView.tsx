@@ -1,0 +1,457 @@
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createVirtualizer } from "@tanstack/solid-virtual";
+import {
+  Copy,
+  GitBranch,
+  GitCommitHorizontal,
+  Layers,
+  RotateCcw,
+  Search,
+  Undo2,
+} from "lucide-solid";
+import { ipc } from "@/lib/ipc";
+import { formatRelativeTime, getGraphColor } from "@/lib/langLoader";
+import type { CommitDetail, GraphRow, ParsedDiff } from "@/lib/types";
+import {
+  activeRepoPath,
+  handleError,
+  historyAuthor,
+  historyFileFilter,
+  historyHasMore,
+  historyRows,
+  historyScope,
+  historySearch,
+  loadHistory,
+  notify,
+  prefs,
+  refreshAllActiveRepo,
+  setHistoryAuthor,
+  setHistoryFileFilter,
+  setHistoryScope,
+  setHistorySearch,
+  setRebaseModalOnto,
+  t,
+} from "@/stores/appStore";
+import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
+
+const ROW_H = 30;
+const LANE_W = 14;
+const GRAPH_PAD = 10;
+
+function GraphCellCanvas(props: { row: GraphRow }) {
+  let canvasRef: HTMLCanvasElement | undefined;
+
+  const draw = () => {
+    const canvas = canvasRef;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(46, (props.row.maxLanes + 1) * LANE_W + GRAPH_PAD);
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(ROW_H * dpr);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${ROW_H}px`;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, ROW_H);
+
+    const midY = ROW_H / 2;
+    const lx = (lane: number) => GRAPH_PAD + lane * LANE_W;
+
+    ctx.lineCap = "round";
+    ctx.lineWidth = 2;
+
+    for (const edge of props.row.edges) {
+      ctx.strokeStyle = getGraphColor(edge.colorIdx);
+      ctx.beginPath();
+      const x1 = lx(edge.fromLane);
+      const x2 = lx(edge.toLane);
+
+      if (edge.kind === "pass") {
+        ctx.moveTo(x1, 0);
+        ctx.lineTo(x1, ROW_H);
+      } else if (edge.kind === "branch_out") {
+        ctx.moveTo(x1, 0);
+        ctx.bezierCurveTo(x1, midY * 0.65, x2, midY * 0.45, x2, midY);
+      } else if (edge.kind === "to_parent") {
+        ctx.moveTo(x1, midY);
+        ctx.lineTo(x2, ROW_H);
+      } else if (edge.kind === "merge_in") {
+        ctx.moveTo(x1, midY);
+        ctx.bezierCurveTo(x1, midY + (ROW_H - midY) * 0.55, x2, midY + 2, x2, ROW_H);
+      }
+      ctx.stroke();
+    }
+
+    // Commit node circle
+    const cx = lx(props.row.lane);
+    const col = getGraphColor(props.row.colorIdx);
+    ctx.beginPath();
+    ctx.arc(cx, midY, props.row.isMerge ? 4.8 : 3.8, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+    if (props.row.isMerge) {
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+    }
+  };
+
+  onMount(draw);
+  createEffect(draw);
+
+  return <canvas ref={canvasRef} class="shrink-0 block" />;
+}
+
+export function HistoryView() {
+  let scrollRef: HTMLDivElement | undefined;
+  const [selectedOid, setSelectedOid] = createSignal<string | null>(null);
+  const [detail, setDetail] = createSignal<CommitDetail | null>(null);
+  const [selectedFile, setSelectedFile] = createSignal<string | null>(null);
+  const [fileDiff, setFileDiff] = createSignal<ParsedDiff | null>(null);
+  const [debounceTimer, setDebounceTimer] = createSignal<number | undefined>(undefined);
+
+  const rowVirtualizer = createVirtualizer({
+    get count() {
+      return historyRows().length;
+    },
+    getScrollElement: () => scrollRef ?? null,
+    estimateSize: () => ROW_H,
+    overscan: 12,
+  });
+
+  onCleanup(() => {
+    const id = debounceTimer();
+    if (id) clearTimeout(id);
+  });
+
+  const triggerReload = () => {
+    const prev = debounceTimer();
+    if (prev) clearTimeout(prev);
+    setDebounceTimer(window.setTimeout(() => void loadHistory(true), 180));
+  };
+
+  createEffect(() => {
+    const _scope = historyScope();
+    void loadHistory(true);
+  });
+
+  const selectCommit = async (oid: string) => {
+    setSelectedOid(oid);
+    setSelectedFile(null);
+    setFileDiff(null);
+    const p = activeRepoPath();
+    if (!p) return;
+    try {
+      const d = await ipc.getCommitInfo(p, oid);
+      setDetail(d);
+      if (d.files.length > 0) {
+        setSelectedFile(d.files[0].path);
+        const fd = await ipc.getCommitFileDiff(
+          p,
+          oid,
+          d.files[0].path,
+          prefs().ignoreWhitespace,
+          3
+        );
+        setFileDiff(fd);
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const openCommitFile = async (path: string) => {
+    const p = activeRepoPath();
+    const oid = selectedOid();
+    if (!p || !oid) return;
+    setSelectedFile(path);
+    try {
+      const fd = await ipc.getCommitFileDiff(p, oid, path, prefs().ignoreWhitespace, 3);
+      setFileDiff(fd);
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const badgeStyle = (kind: string) => {
+    switch (kind) {
+      case "head":
+        return { background: "var(--accent)", color: "#fff" };
+      case "local":
+        return { background: "var(--accent-soft)", color: "var(--accent)" };
+      case "remote":
+        return { background: "var(--purple-soft)", color: "var(--purple)" };
+      case "tag":
+        return { background: "var(--warning-soft)", color: "var(--warning)" };
+      case "worktree":
+        return { background: "var(--success-soft)", color: "var(--success)" };
+      default:
+        return { background: "var(--glass-pill-bg)", color: "var(--text-secondary)" };
+    }
+  };
+
+  return (
+    <div class="flex h-full flex-col gap-2 overflow-hidden">
+      {/* Search & Filter Toolbar */}
+      <div class="glass-content flex h-10 shrink-0 items-center gap-2 rounded-xl px-2.5">
+        <div class="relative flex flex-1 items-center">
+          <Search size={13} class="pointer-events-none absolute left-2.5 opacity-55" />
+          <input
+            class="glass-input w-full !py-1 !pl-8 text-[12px]"
+            placeholder={t("searchPlaceholder")}
+            value={historySearch()}
+            onInput={(e) => {
+              setHistorySearch(e.currentTarget.value);
+              triggerReload();
+            }}
+          />
+        </div>
+        <input
+          class="glass-input w-36 !py-1 text-[12px]"
+          placeholder="Author"
+          value={historyAuthor()}
+          onInput={(e) => {
+            setHistoryAuthor(e.currentTarget.value);
+            triggerReload();
+          }}
+        />
+        <input
+          class="glass-input w-40 !py-1 text-[12px]"
+          placeholder="File path"
+          value={historyFileFilter()}
+          onInput={(e) => {
+            setHistoryFileFilter(e.currentTarget.value);
+            triggerReload();
+          }}
+        />
+        <select
+          class="glass-input !py-1 text-[12px]"
+          value={historyScope() === "all" || historyScope() === "head" ? historyScope() : "branch"}
+          onChange={(e) => {
+            if (e.currentTarget.value === "all" || e.currentTarget.value === "head") {
+              setHistoryScope(e.currentTarget.value);
+            }
+          }}
+        >
+          <option value="all">All Refs</option>
+          <option value="head">HEAD</option>
+          <Show when={historyScope() !== "all" && historyScope() !== "head"}>
+            <option value="branch">{historyScope()}</option>
+          </Show>
+        </select>
+      </div>
+
+      {/* Top: Virtualized Canvas Commit Graph */}
+      <div class="glass-content flex flex-1 min-h-[200px] flex-col overflow-hidden rounded-xl">
+        <div ref={scrollRef} class="flex-1 overflow-auto">
+          <div
+            style={{
+              height: `${rowVirtualizer.getTotalSize()}px`,
+              width: "100%",
+              position: "relative",
+            }}
+          >
+            <For each={rowVirtualizer.getVirtualItems()}>
+              {(vItem) => {
+                const row = () => historyRows()[vItem.index];
+                return (
+                  <Show when={row()}>
+                    {(r) => (
+                      <div
+                        class="flex items-center gap-2 px-2 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          left: 0,
+                          width: "100%",
+                          height: `${ROW_H}px`,
+                          transform: `translateY(${vItem.start}px)`,
+                          background:
+                            selectedOid() === r().oid ? "var(--accent-soft)" : undefined,
+                        }}
+                        onClick={() => void selectCommit(r().oid)}
+                      >
+                        <GraphCellCanvas row={r()} />
+                        <div class="flex min-w-0 flex-1 items-center gap-1.5">
+                          <For each={r().refs.slice(0, 4)}>
+                            {(b) => (
+                              <span
+                                class="shrink-0 rounded-full px-1.5 py-[1px] text-[10px] font-semibold"
+                                style={badgeStyle(b.kind)}
+                              >
+                                {b.name}
+                              </span>
+                            )}
+                          </For>
+                          <span class="truncate font-medium text-[var(--text-primary)]">
+                            {r().summary}
+                          </span>
+                        </div>
+                        <span class="hidden md:inline shrink-0 w-28 truncate text-right text-[11px] text-[var(--text-secondary)]">
+                          {r().authorName}
+                        </span>
+                        <span class="shrink-0 w-16 text-right font-mono text-[10.5px] text-[var(--text-muted)]">
+                          {r().shortOid}
+                        </span>
+                        <span class="hidden lg:inline shrink-0 w-20 text-right text-[11px] text-[var(--text-muted)]">
+                          {formatRelativeTime(r().authorTime, prefs().lang)}
+                        </span>
+                      </div>
+                    )}
+                  </Show>
+                );
+              }}
+            </For>
+          </div>
+          <Show when={historyHasMore()}>
+            <div class="flex justify-center py-2">
+              <button
+                class="glass-btn !py-1 !px-4 text-[11.5px]"
+                onClick={() => void loadHistory(false)}
+              >
+                {t("loadMore")}
+              </button>
+            </div>
+          </Show>
+        </div>
+      </div>
+
+      {/* Bottom: Commit Detail & File Diff */}
+      <Show when={detail()}>
+        {(det) => (
+          <div class="flex h-[42%] min-h-[210px] gap-2 overflow-hidden">
+            <div class="glass-content flex w-[330px] shrink-0 flex-col overflow-hidden rounded-xl p-2.5">
+              <div class="border-b pb-2 mb-2" style={{ "border-color": "var(--divider)" }}>
+                <div class="flex items-start justify-between gap-2">
+                  <div class="font-semibold text-[12.5px] select-text">{det().summary}</div>
+                  <button
+                    class="glass-btn !p-1 shrink-0"
+                    title={t("copyHash")}
+                    onClick={() => {
+                      void navigator.clipboard.writeText(det().oid);
+                      notify("info", `Copied ${det().oid.slice(0, 7)}`);
+                    }}
+                  >
+                    <Copy size={11} />
+                  </button>
+                </div>
+                <Show when={det().body}>
+                  <pre class="mt-1 max-h-16 overflow-y-auto whitespace-pre-wrap text-[11px] text-[var(--text-secondary)] select-text">
+                    {det().body}
+                  </pre>
+                </Show>
+                <div class="mt-1.5 flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
+                  <span>{det().authorName}</span>
+                  <span class="font-mono">{det().oid.slice(0, 10)}</span>
+                </div>
+
+                {/* Commit Actions */}
+                <div class="mt-2 flex flex-wrap gap-1">
+                  <button
+                    class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                    onClick={async () => {
+                      const p = activeRepoPath();
+                      if (!p) return;
+                      const name = prompt("New branch name:");
+                      if (!name?.trim()) return;
+                      await ipc.createBranch(p, name.trim(), det().oid, true).catch(handleError);
+                      await refreshAllActiveRepo();
+                    }}
+                  >
+                    <GitBranch size={10} />
+                    <span>Branch</span>
+                  </button>
+                  <button
+                    class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                    onClick={async () => {
+                      const p = activeRepoPath();
+                      if (!p) return;
+                      try {
+                        const msg = await ipc.cherryPick(p, [det().oid], false, true);
+                        notify("info", msg || "Cherry-pick done");
+                        await refreshAllActiveRepo();
+                      } catch (err) {
+                        handleError(err);
+                      }
+                    }}
+                  >
+                    <GitCommitHorizontal size={10} />
+                    <span>{t("cherryPick")}</span>
+                  </button>
+                  <button
+                    class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                    onClick={async () => {
+                      const p = activeRepoPath();
+                      if (!p) return;
+                      try {
+                        const msg = await ipc.revertCommit(p, det().oid, false);
+                        notify("info", msg || "Reverted");
+                        await refreshAllActiveRepo();
+                      } catch (err) {
+                        handleError(err);
+                      }
+                    }}
+                  >
+                    <Undo2 size={10} />
+                    <span>{t("revert")}</span>
+                  </button>
+                  <button
+                    class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                    onClick={() => setRebaseModalOnto(det().oid)}
+                  >
+                    <Layers size={10} />
+                    <span>Rebase -i</span>
+                  </button>
+                  <button
+                    class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[10.5px]"
+                    onClick={async () => {
+                      const p = activeRepoPath();
+                      if (!p) return;
+                      const mode = prompt("Reset mode: soft / mixed / hard", "mixed");
+                      if (mode !== "soft" && mode !== "mixed" && mode !== "hard") return;
+                      if (mode === "hard" && !confirm("HARD reset discards uncommitted changes. Continue?")) return;
+                      await ipc.resetTo(p, det().oid, mode).catch(handleError);
+                      notify("success", `Reset (${mode}) to ${det().oid.slice(0, 7)}`);
+                      await refreshAllActiveRepo();
+                    }}
+                  >
+                    <RotateCcw size={10} />
+                    <span>Reset</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Changed Files */}
+              <div class="flex-1 overflow-y-auto space-y-0.5">
+                <For each={det().files}>
+                  {(f) => (
+                    <div
+                      class="flex items-center gap-2 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                      style={{
+                        background: selectedFile() === f.path ? "var(--accent-soft)" : undefined,
+                      }}
+                      onClick={() => void openCommitFile(f.path)}
+                    >
+                      <span class="w-3 font-mono text-[10.5px] font-bold text-[var(--accent)]">
+                        {f.status}
+                      </span>
+                      <span class="truncate" title={f.path}>
+                        {f.path}
+                      </span>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+
+            <div class="min-w-0 flex-1">
+              <HunkDiffViewer diff={fileDiff()} />
+            </div>
+          </div>
+        )}
+      </Show>
+    </div>
+  );
+}

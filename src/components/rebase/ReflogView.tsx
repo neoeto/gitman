@@ -1,0 +1,93 @@
+import { createEffect, For } from "solid-js";
+import { GitBranch, RotateCcw, RefreshCw } from "lucide-solid";
+import { ipc } from "@/lib/ipc";
+import { formatRelativeTime } from "@/lib/langLoader";
+import {
+  activeRepoPath,
+  handleError,
+  loadReflog,
+  notify,
+  prefs,
+  reflogEntries,
+  refreshAllActiveRepo,
+  t,
+} from "@/stores/appStore";
+
+export function ReflogView() {
+  createEffect(() => {
+    if (activeRepoPath()) {
+      void loadReflog();
+    }
+  });
+
+  return (
+    <div class="glass-content flex h-full flex-col overflow-hidden rounded-xl p-4">
+      <div class="mb-3 flex items-center justify-between">
+        <div>
+          <h2 class="text-[15px] font-semibold">{t("reflog")}</h2>
+          <p class="text-[12px] text-[var(--text-muted)]">
+            Recover lost commits, undone rebases, or accidental resets directly from HEAD reflog.
+          </p>
+        </div>
+        <button class="glass-btn !py-1 !px-2.5 text-[12px]" onClick={() => void loadReflog()}>
+          <RefreshCw size={12} />
+          <span>{t("refresh")}</span>
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto space-y-1">
+        <For each={reflogEntries()}>
+          {(entry) => (
+            <div class="group glass-panel rounded-xl px-3 py-2 flex items-center justify-between gap-3 text-[12px]">
+              <div class="flex min-w-0 flex-1 items-center gap-2.5">
+                <span class="shrink-0 font-mono text-[10.5px] opacity-70">{entry.selector}</span>
+                <span
+                  class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase"
+                  style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+                >
+                  {entry.action}
+                </span>
+                <span class="truncate font-medium">{entry.message}</span>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <span class="font-mono text-[11px] text-[var(--text-muted)]">{entry.shortOid}</span>
+                <span class="hidden sm:inline text-[11px] text-[var(--text-muted)] w-20 text-right">
+                  {formatRelativeTime(entry.time, prefs().lang)}
+                </span>
+                <button
+                  class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                  onClick={async () => {
+                    const p = activeRepoPath();
+                    if (!p) return;
+                    const name = prompt("Branch name to recover into:", `recover-${entry.shortOid}`);
+                    if (!name?.trim()) return;
+                    await ipc.createBranch(p, name.trim(), entry.oid, true).catch(handleError);
+                    notify("success", `Recovered into ${name.trim()}`);
+                    await refreshAllActiveRepo();
+                  }}
+                >
+                  <GitBranch size={10} />
+                  <span>Branch</span>
+                </button>
+                <button
+                  class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[10.5px]"
+                  onClick={async () => {
+                    const p = activeRepoPath();
+                    if (!p) return;
+                    if (!confirm(`Reset HEAD (--hard) to ${entry.shortOid}?`)) return;
+                    await ipc.resetTo(p, entry.oid, "hard").catch(handleError);
+                    notify("success", `Reset to ${entry.shortOid}`);
+                    await refreshAllActiveRepo();
+                  }}
+                >
+                  <RotateCcw size={10} />
+                  <span>{t("reset")}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}

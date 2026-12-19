@@ -1,0 +1,276 @@
+export type GlassMode = "liquid" | "frosted" | "solid";
+export type ThemeMode = "system" | "light" | "dark";
+export type LangCode = "zh-CN" | "en-US";
+export type DiffMode = "unified" | "split";
+export type MainView = "changes" | "history" | "worktrees" | "reflog" | "conflict";
+
+export interface RepoGroup {
+  id: string;
+  name: string;
+  collapsed: boolean;
+}
+
+export interface RepoEntry {
+  id: string;
+  name: string;
+  path: string;
+  commonDir: string;
+  groupId: string | null;
+  favorite: boolean;
+  lastOpenedAt: number;
+}
+
+export interface TabEntry {
+  id: string;
+  path: string;
+  label: string;
+  isWorktree: boolean;
+}
+
+export interface Preferences {
+  theme: ThemeMode;
+  glassMode: GlassMode;
+  lang: LangCode;
+  diffMode: DiffMode;
+  fontSize: number;
+  ignoreWhitespace: boolean;
+  fetchPrune: boolean;
+  customGitPath: string | null;
+}
+
+export interface WorkspaceConfig {
+  version: number;
+  groups: RepoGroup[];
+  repos: RepoEntry[];
+  tabs: TabEntry[];
+  activeTabId: string | null;
+  preferences: Preferences;
+}
+
+export interface GitEnvInfo {
+  gitPath: string;
+  version: string;
+  versionOk: boolean;
+  pathEnv: string;
+}
+
+export interface StatusEntry {
+  path: string;
+  origPath?: string;
+  indexStatus: string;
+  worktreeStatus: string;
+  conflictCode?: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  conflicted: boolean;
+}
+
+export interface RepoStatus {
+  branch: string | null;
+  headOid: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  detached: boolean;
+  staged: StatusEntry[];
+  unstaged: StatusEntry[];
+  untracked: StatusEntry[];
+  conflicted: StatusEntry[];
+}
+
+export interface WorktreeInfo {
+  path: string;
+  headOid: string;
+  branch: string | null;
+  detached: boolean;
+  bare: boolean;
+  locked: boolean;
+  lockReason: string | null;
+  prunable: boolean;
+  pruneReason: string | null;
+  isMain: boolean;
+  exists: boolean;
+  dirtyCount: number;
+  conflictCount: number;
+}
+
+export interface RefItem {
+  fullName: string;
+  name: string;
+  kind: "local" | "remote" | "tag";
+  oid: string;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  isHead: boolean;
+  checkedOutIn: string | null;
+  commitTime: number;
+  summary: string;
+}
+
+export interface RemoteInfo {
+  name: string;
+  fetchUrl: string;
+  pushUrl: string;
+}
+
+export interface StashItem {
+  index: number;
+  refName: string;
+  oid: string;
+  message: string;
+  authorTime: number;
+}
+
+export interface ReflogEntry {
+  selector: string;
+  oid: string;
+  shortOid: string;
+  action: string;
+  message: string;
+  authorName: string;
+  time: number;
+}
+
+export interface DiffLine {
+  kind: "context" | "add" | "del" | "meta";
+  oldNo: number | null;
+  newNo: number | null;
+  content: string;
+  noNewline: boolean;
+}
+
+export interface DiffHunk {
+  header: string;
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+  lines: DiffLine[];
+}
+
+export interface ParsedDiff {
+  filePath: string;
+  isBinary: boolean;
+  truncated: boolean;
+  additions: number;
+  deletions: number;
+  fileHeader: string[];
+  hunks: DiffHunk[];
+  rawDiff: string;
+}
+
+export interface RefBadge {
+  name: string;
+  kind: "head" | "local" | "remote" | "tag" | "stash" | "worktree";
+}
+
+export interface GraphEdge {
+  fromLane: number;
+  toLane: number;
+  colorIdx: number;
+  kind: "pass" | "to_parent" | "merge_in" | "branch_out";
+}
+
+export interface GraphRow {
+  oid: string;
+  shortOid: string;
+  parents: string[];
+  lane: number;
+  colorIdx: number;
+  edges: GraphEdge[];
+  refs: RefBadge[];
+  maxLanes: number;
+  authorName: string;
+  authorEmail: string;
+  authorTime: number;
+  summary: string;
+  isMerge: boolean;
+}
+
+export interface HistoryQuery {
+  limit: number;
+  skip: number;
+  scope?: string | null;
+  search?: string | null;
+  author?: string | null;
+  filePath?: string | null;
+}
+
+export interface HistoryPage {
+  rows: GraphRow[];
+  hasMore: boolean;
+}
+
+export interface CommitFileChange {
+  status: string;
+  path: string;
+  origPath: string | null;
+}
+
+export interface CommitDetail {
+  oid: string;
+  parents: string[];
+  authorName: string;
+  authorEmail: string;
+  authorTime: number;
+  committerName: string;
+  committerTime: number;
+  summary: string;
+  body: string;
+  files: CommitFileChange[];
+}
+
+export interface BlameLine {
+  lineNo: number;
+  oid: string;
+  shortOid: string;
+  author: string;
+  authorTime: number;
+  summary: string;
+  content: string;
+}
+
+export interface OperationState {
+  kind: "none" | "merge" | "rebase" | "cherry-pick" | "revert" | "bisect";
+  message: string | null;
+  step: number | null;
+  totalSteps: number | null;
+  headName: string | null;
+}
+
+export interface ConflictContent {
+  path: string;
+  conflictCode: string;
+  hasBase: boolean;
+  hasOurs: boolean;
+  hasTheirs: boolean;
+  base: string;
+  ours: string;
+  theirs: string;
+  working: string;
+  isBinary: boolean;
+}
+
+export interface RebaseStep {
+  action: "pick" | "reword" | "edit" | "squash" | "fixup" | "drop";
+  oid: string;
+  shortOid: string;
+  summary: string;
+  newMessage?: string | null;
+}
+
+export interface AppErrorPayload {
+  kind: string;
+  message: string;
+  branch?: string;
+  worktree_path?: string;
+}
+
+export interface RepoChangedEvent {
+  path: string;
+  refsChanged: boolean;
+  statusChanged: boolean;
+  worktreesChanged: boolean;
+}
