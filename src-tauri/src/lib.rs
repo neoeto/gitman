@@ -21,6 +21,11 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 apply_window_glass(&win, &init_prefs.glass_mode, &init_prefs.theme);
             }
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let state = handle.state::<AppState>();
+                state.enrich_git_env_async();
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

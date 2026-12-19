@@ -20,7 +20,7 @@ pub fn get_workspace_config(state: State<'_, AppState>) -> WorkspaceConfig {
 
 #[tauri::command]
 pub fn get_git_env(state: State<'_, AppState>) -> Option<GitEnvInfo> {
-    state.git_env.read().unwrap().clone()
+    state.ensure_git_env()
 }
 
 #[tauri::command]

@@ -1,6 +1,9 @@
 use crate::config::store::{ConfigStore, WorkspaceConfig};
 use crate::error::AppResult;
-use crate::git::env::{discover_git, GitEnvInfo};
+use crate::git::env::{
+    discover_git, discover_git_with_path, merge_path_lists, probe_login_shell_path,
+    resolve_base_path, GitEnvInfo,
+};
 use crate::git::locks::LockRegistry;
 use crate::git::runner::GitRunner;
 use crate::git::watch::RepoWatcher;
@@ -24,17 +27,46 @@ impl AppState {
     pub fn init() -> AppResult<Self> {
         let store = ConfigStore::new()?;
         let config = store.load();
-        let git_env = discover_git(config.preferences.custom_git_path.as_deref()).ok();
 
         Ok(Self {
             store,
             config: RwLock::new(config),
-            git_env: RwLock::new(git_env),
+            git_env: RwLock::new(None),
             locks: Arc::new(LockRegistry::new()),
             diff_cache: Mutex::new(LruCache::new(NonZeroUsize::new(64).unwrap())),
             watcher: Mutex::new(None),
             active_jobs: DashMap::new(),
         })
+    }
+
+    pub fn ensure_git_env(&self) -> Option<GitEnvInfo> {
+        if let Some(ref info) = *self.git_env.read().unwrap() {
+            return Some(info.clone());
+        }
+        let custom = self.config.read().unwrap().preferences.custom_git_path.clone();
+        if let Ok(info) = discover_git(custom.as_deref()) {
+            *self.git_env.write().unwrap() = Some(info.clone());
+            return Some(info);
+        }
+        None
+    }
+
+    pub fn enrich_git_env_async(&self) {
+        let custom = self.config.read().unwrap().preferences.custom_git_path.clone();
+        let base_info = self.ensure_git_env();
+        if let Some(shell_path) = probe_login_shell_path() {
+            let current_path = base_info
+                .as_ref()
+                .map(|i| i.path_env.clone())
+                .unwrap_or_else(resolve_base_path);
+            let merged = merge_path_lists(&current_path, &shell_path);
+            let mut guard = self.git_env.write().unwrap();
+            if let Some(ref mut existing) = *guard {
+                existing.path_env = merged;
+            } else if let Ok(info) = discover_git_with_path(custom.as_deref(), merged) {
+                *guard = Some(info);
+            }
+        }
     }
 
     pub fn runner(&self) -> AppResult<GitRunner> {

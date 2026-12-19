@@ -1,7 +1,8 @@
 use crate::error::{AppError, AppResult};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,40 +32,84 @@ pub fn apply_no_window_std(cmd: &mut Command) {
 #[cfg(not(target_os = "windows"))]
 pub fn apply_no_window_std(_cmd: &mut Command) {}
 
-/// Resolve enriched PATH on macOS GUI launches (Finder omits Homebrew paths).
-pub fn resolve_enriched_path() -> String {
-    let current = std::env::var("PATH").unwrap_or_default();
-
+/// Prevent macOS child processes (login shells, git hooks, node, etc.) from
+/// inheriting our bundle's LaunchServices identity and hijacking Dock check-in.
+pub fn sanitize_child_env_std(cmd: &mut Command) {
     #[cfg(target_os = "macos")]
     {
-        let mut parts: Vec<String> = Vec::new();
-        for p in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
-            if !parts.iter().any(|x| x == p) {
-                parts.push(p.to_string());
-            }
-        }
-        // Probe login shell once to inherit nvm/asdf/ssh/gpg paths
-        if let Ok(out) = Command::new("/bin/zsh")
-            .args(["-ilc", "printf %s \"$PATH\""])
-            .output()
-        {
-            if out.status.success() {
-                let shell_path = String::from_utf8_lossy(&out.stdout);
-                for seg in shell_path.split(':') {
-                    let s = seg.trim();
-                    if !s.is_empty() && !parts.iter().any(|x| x == s) {
-                        parts.push(s.to_string());
-                    }
-                }
-            }
-        }
-        for seg in current.split(':') {
+        cmd.env_remove("__CFBundleIdentifier");
+        cmd.env_remove("XPC_SERVICE_NAME");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = cmd;
+    }
+}
+
+pub fn sanitize_child_env_tokio(cmd: &mut tokio::process::Command) {
+    #[cfg(target_os = "macos")]
+    {
+        cmd.env_remove("__CFBundleIdentifier");
+        cmd.env_remove("XPC_SERVICE_NAME");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = cmd;
+    }
+}
+
+pub fn merge_path_lists(primary: &str, extra: &str) -> String {
+    let sep = if cfg!(target_os = "windows") { ';' } else { ':' };
+    let mut parts: Vec<String> = Vec::new();
+    for src in [primary, extra] {
+        for seg in src.split(sep) {
             let s = seg.trim();
             if !s.is_empty() && !parts.iter().any(|x| x == s) {
                 parts.push(s.to_string());
             }
         }
-        parts.join(":")
+    }
+    parts.join(&sep.to_string())
+}
+
+/// Fast, subprocess-free PATH resolution suitable for immediate startup on macOS GUI launches
+/// (Finder omits Homebrew and user tool paths).
+pub fn resolve_base_path() -> String {
+    let current = std::env::var("PATH").unwrap_or_default();
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut parts: Vec<String> = Vec::new();
+        for p in [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ] {
+            parts.push(p.to_string());
+        }
+        if let Some(home) = dirs::home_dir() {
+            for rel in [
+                ".local/bin",
+                ".cargo/bin",
+                ".volta/bin",
+                ".fnm/current/bin",
+                ".asdf/shims",
+                ".mise/shims",
+            ] {
+                let candidate = home.join(rel);
+                if candidate.is_dir() {
+                    let s = candidate.to_string_lossy().to_string();
+                    if !parts.iter().any(|x| x == &s) {
+                        parts.push(s);
+                    }
+                }
+            }
+        }
+        merge_path_lists(&parts.join(":"), &current)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -73,8 +118,53 @@ pub fn resolve_enriched_path() -> String {
     }
 }
 
+/// Non-interactive login shell PATH probe for background enrichment only (never runs `-i` / `.zshrc`).
+pub fn probe_login_shell_path() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = Command::new("/bin/zsh");
+        cmd.args(["-lc", "printf %s \"$PATH\""])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        sanitize_child_env_std(&mut cmd);
+
+        let mut child = cmd.spawn().ok()?;
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        return None;
+                    }
+                    let out = child.wait_with_output().ok()?;
+                    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    return if text.is_empty() { None } else { Some(text) };
+                }
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 pub fn discover_git(custom_path: Option<&str>) -> AppResult<GitEnvInfo> {
-    let path_env = resolve_enriched_path();
+    discover_git_with_path(custom_path, resolve_base_path())
+}
+
+pub fn discover_git_with_path(custom_path: Option<&str>, path_env: String) -> AppResult<GitEnvInfo> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     if let Some(custom) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
@@ -102,10 +192,12 @@ pub fn discover_git(custom_path: Option<&str>) -> AppResult<GitEnvInfo> {
 
     for candidate in candidates {
         let mut cmd = Command::new(&candidate);
-        cmd.arg("--version");
-        cmd.env("PATH", &path_env);
-        cmd.env("LC_ALL", "C");
+        cmd.arg("--version")
+            .env("PATH", &path_env)
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null());
         apply_no_window_std(&mut cmd);
+        sanitize_child_env_std(&mut cmd);
 
         if let Ok(out) = cmd.output() {
             if out.status.success() {
@@ -133,11 +225,12 @@ fn resolve_executable_str(candidate: &Path, path_env: &str) -> String {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if let Ok(out) = Command::new("/usr/bin/which")
-            .arg(candidate)
+        let mut cmd = Command::new("/usr/bin/which");
+        cmd.arg(candidate)
             .env("PATH", path_env)
-            .output()
-        {
+            .stdin(Stdio::null());
+        sanitize_child_env_std(&mut cmd);
+        if let Ok(out) = cmd.output() {
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !s.is_empty() {
@@ -173,5 +266,11 @@ mod tests {
         assert!(parse_git_version_ok("git version 3.0.0"));
         assert!(!parse_git_version_ok("git version 2.29.0"));
         assert!(!parse_git_version_ok("unknown"));
+    }
+
+    #[test]
+    fn merges_path_lists_without_duplicates() {
+        let merged = merge_path_lists("/opt/homebrew/bin:/usr/bin", "/usr/bin:/usr/local/bin");
+        assert_eq!(merged, "/opt/homebrew/bin:/usr/bin:/usr/local/bin");
     }
 }

@@ -1,5 +1,5 @@
 use crate::error::{AppError, AppResult};
-use crate::git::env::{apply_no_window, GitEnvInfo};
+use crate::git::env::{apply_no_window, sanitize_child_env_tokio, GitEnvInfo};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
@@ -84,6 +84,7 @@ impl GitRunner {
         cmd.stderr(Stdio::piped());
         cmd.kill_on_drop(true);
         apply_no_window(&mut cmd);
+        sanitize_child_env_tokio(&mut cmd);
         cmd
     }
 
