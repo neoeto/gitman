@@ -88,6 +88,15 @@ import {
 } from "./mergeExtensions";
 import { MergeGutter, type GutterGeometryItem } from "./MergeGutter";
 import { OverviewRuler } from "./OverviewRuler";
+import { ResizeHandle } from "@/components/common/ResizeHandle";
+import {
+  clampNumber,
+  LAYOUT_LIMITS,
+  layout,
+  persistLayout,
+  resetLayoutKey,
+  updateLayout,
+} from "@/stores/layoutStore";
 
 type ViewMode = "three-way" | "raw";
 
@@ -110,9 +119,15 @@ export function ConflictView() {
   const [fileStats, setFileStats] = createSignal<
     Record<string, { unresolvedConflicts: number; unresolvedChanges: number; total: number }>
   >({});
-  const [paneWeights, setPaneWeights] = createSignal<[number, number, number]>([1, 1.15, 1]);
+  const paneWeights = () => layout.conflictPaneWeights;
   const [resizingDivider, setResizingDivider] = createSignal<"left" | "right" | null>(null);
   const [resolveGuardOpen, setResolveGuardOpen] = createSignal(false);
+
+  let conflictRootRef: HTMLDivElement | undefined;
+  let mergeAreaRef: HTMLDivElement | undefined;
+  let startFileListWidth = layout.conflictFileListWidth;
+  let startBaseRatio = layout.conflictBaseDrawerRatio;
+  let startMergeAreaHeight = 400;
 
   let leftHost: HTMLDivElement | undefined;
   let centerHost: HTMLDivElement | undefined;
@@ -285,11 +300,15 @@ export function ConflictView() {
   };
 
   createEffect(() => {
-    // Sync gutter geometry once on layout chrome toggles (ResizeObserver handles exact size changes)
+    // Sync gutter geometry once on layout chrome toggles or layout resets (ResizeObserver handles exact size changes)
     void sidebarCollapsed();
     void conflictMaximized();
     void fileListCollapsed();
     void showBase();
+    void layout.sidebarWidth;
+    void layout.conflictFileListWidth;
+    void layout.conflictBaseDrawerRatio;
+    void layout.conflictPaneWeights;
     scheduleGeometryUpdate();
   });
 
@@ -457,17 +476,38 @@ export function ConflictView() {
     }));
   };
 
+  const clampFileListWidth = (next: number) => {
+    const totalW = conflictRootRef?.clientWidth ?? window.innerWidth;
+    const dynamicMax = Math.min(
+      LAYOUT_LIMITS.conflictFileListWidth.max,
+      Math.max(LAYOUT_LIMITS.conflictFileListWidth.min, totalW - 420)
+    );
+    return Math.round(
+      clampNumber(next, LAYOUT_LIMITS.conflictFileListWidth.min, dynamicMax)
+    );
+  };
+
+  const clampBaseDrawerRatio = (next: number) => {
+    const totalH = Math.max(260, mergeAreaRef?.clientHeight ?? 480);
+    const minRatio = Math.max(LAYOUT_LIMITS.conflictBaseDrawerRatio.min, 100 / totalH);
+    const maxRatio = Math.min(
+      LAYOUT_LIMITS.conflictBaseDrawerRatio.max,
+      Math.max(minRatio, (totalH - 140) / totalH)
+    );
+    return clampNumber(next, minRatio, maxRatio);
+  };
+
   const startPaneResize = (divider: "left" | "right", ev: PointerEvent) => {
     ev.preventDefault();
     if (!mergeContainer) return;
     const startX = ev.clientX;
-    const initial = paneWeights();
+    const initial: [number, number, number] = [...paneWeights()];
     const totalWeight = initial[0] + initial[1] + initial[2];
     // Subtract fixed chrome (two 52px gutters + 12px ruler + two 6px splitters)
     const availableWidth = Math.max(240, mergeContainer.clientWidth - 128);
     const minWeight = totalWeight * 0.12;
     setResizingDivider(divider);
-    document.body.style.cursor = "col-resize";
+    document.body.classList.add("is-resizing-col");
 
     const onMove = (moveEv: PointerEvent) => {
       const dx = moveEv.clientX - startX;
@@ -482,15 +522,16 @@ export function ConflictView() {
         c = Math.max(minWeight, Math.min(pair - minWeight, c + dWeight));
         r = pair - c;
       }
-      setPaneWeights([l, c, r]);
+      updateLayout("conflictPaneWeights", [l, c, r]);
       scheduleGeometryUpdate();
     };
 
     const onUp = () => {
       setResizingDivider(null);
-      document.body.style.cursor = "";
+      document.body.classList.remove("is-resizing-col");
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      persistLayout();
       scheduleGeometryUpdate();
     };
 
@@ -499,7 +540,7 @@ export function ConflictView() {
   };
 
   const resetPaneWeights = () => {
-    setPaneWeights([1, 1.15, 1]);
+    resetLayoutKey("conflictPaneWeights");
     scheduleGeometryUpdate();
   };
 
@@ -1196,7 +1237,7 @@ export function ConflictView() {
   const isRebase = () => opState().kind === "rebase";
 
   return (
-    <div class="relative flex h-full overflow-hidden">
+    <div ref={conflictRootRef} class="relative flex h-full overflow-hidden">
       {/* Left: Smoothly collapsible conflicted file list */}
       <div
         class={`conflict-filelist-shell flex h-full ${
@@ -1206,10 +1247,14 @@ export function ConflictView() {
             ? "slide-left-closing"
             : ""
         }`}
-        style={{ display: fileListPhase() === "closed" ? "none" : undefined }}
+        style={{
+          width: `${layout.conflictFileListWidth}px`,
+          "max-width": "40%",
+          display: fileListPhase() === "closed" ? "none" : undefined,
+        }}
         aria-hidden={fileListPhase() === "closed" || fileListPhase() === "closing"}
       >
-        <div class="glass-content mr-2 flex w-[220px] shrink-0 flex-col overflow-hidden rounded-xl p-2">
+        <div class="glass-content flex flex-1 min-w-0 flex-col overflow-hidden rounded-xl p-2">
           <div class="mb-2 flex items-center justify-between px-1">
             <div
               class="flex items-center gap-1.5 text-[12px] font-semibold"
@@ -1296,6 +1341,37 @@ export function ConflictView() {
           </div>
         </div>
       </div>
+
+      <Show when={fileListPhase() === "open" || fileListPhase() === "opening"}>
+        <ResizeHandle
+          orientation="vertical"
+          variant="gap"
+          title={t("resizeWidthHint")}
+          onDragStart={() => {
+            startFileListWidth = layout.conflictFileListWidth;
+          }}
+          onDrag={(dx) => {
+            updateLayout("conflictFileListWidth", clampFileListWidth(startFileListWidth + dx));
+            scheduleGeometryUpdate();
+          }}
+          onDragEnd={() => {
+            persistLayout();
+            scheduleGeometryUpdate();
+          }}
+          onStep={(step) => {
+            updateLayout(
+              "conflictFileListWidth",
+              clampFileListWidth(layout.conflictFileListWidth + step),
+              true
+            );
+            scheduleGeometryUpdate();
+          }}
+          onReset={() => {
+            resetLayoutKey("conflictFileListWidth");
+            scheduleGeometryUpdate();
+          }}
+        />
+      </Show>
 
       {/* Right: IntelliJ IDEA-style 3-Way Merge Workbench */}
       <div
@@ -1773,7 +1849,7 @@ export function ConflictView() {
                 </Show>
 
                 {/* 3-Way Horizontal Merge Area + Collapsible Base Drawer */}
-                <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div ref={mergeAreaRef} class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                 <Show when={viewMode() === "three-way"}>
                   {/* Delete/Modify notice bar */}
                   <Show when={!c().hasOurs || !c().hasTheirs}>
@@ -2046,10 +2122,10 @@ export function ConflictView() {
                   </div>
                 </Show>
 
-                {/* Smoothly Collapsible Base Ancestor Drawer */}
+                {/* Smoothly Collapsible & Resizable Base Ancestor Drawer */}
                 <Show when={c().hasBase && baseDrawerPhase() !== "closed"}>
                   <div
-                    class={`drawer-bottom-shell flex shrink-0 flex-col border-t ${
+                    class={`drawer-bottom-shell flex shrink-0 flex-col ${
                       baseDrawerPhase() === "opening"
                         ? "slide-bottom-opening"
                         : baseDrawerPhase() === "closing"
@@ -2057,10 +2133,44 @@ export function ConflictView() {
                         : ""
                     }`}
                     style={{
-                      "border-color": "var(--divider)",
+                      height: `${(layout.conflictBaseDrawerRatio * 100).toFixed(2)}%`,
+                      "max-height": "65%",
                       background: "var(--glass-content-bg)",
                     }}
                   >
+                    <ResizeHandle
+                      orientation="horizontal"
+                      variant="inline"
+                      title={t("resizeHeightHint")}
+                      onDragStart={() => {
+                        startBaseRatio = layout.conflictBaseDrawerRatio;
+                        startMergeAreaHeight = Math.max(260, mergeAreaRef?.clientHeight ?? 480);
+                      }}
+                      onDrag={(dy) => {
+                        updateLayout(
+                          "conflictBaseDrawerRatio",
+                          clampBaseDrawerRatio(startBaseRatio - dy / startMergeAreaHeight)
+                        );
+                        scheduleGeometryUpdate();
+                      }}
+                      onDragEnd={() => {
+                        persistLayout();
+                        scheduleGeometryUpdate();
+                      }}
+                      onStep={(step) => {
+                        const h = Math.max(260, mergeAreaRef?.clientHeight ?? 480);
+                        updateLayout(
+                          "conflictBaseDrawerRatio",
+                          clampBaseDrawerRatio(layout.conflictBaseDrawerRatio - step / h),
+                          true
+                        );
+                        scheduleGeometryUpdate();
+                      }}
+                      onReset={() => {
+                        resetLayoutKey("conflictBaseDrawerRatio");
+                        scheduleGeometryUpdate();
+                      }}
+                    />
                     <div
                       class="flex shrink-0 items-center justify-between px-2.5 py-1 text-[11px] font-semibold"
                       style={{

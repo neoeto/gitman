@@ -34,6 +34,15 @@ import {
   t,
 } from "@/stores/appStore";
 import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
+import { ResizeHandle } from "@/components/common/ResizeHandle";
+import {
+  clampNumber,
+  LAYOUT_LIMITS,
+  layout,
+  persistLayout,
+  resetLayoutKey,
+  updateLayout,
+} from "@/stores/layoutStore";
 
 const ROW_H = 30;
 const LANE_W = 14;
@@ -110,6 +119,16 @@ function GraphCellCanvas(props: { row: GraphRow }) {
 
 export function HistoryView() {
   let scrollRef: HTMLDivElement | undefined;
+  let splitAreaRef: HTMLDivElement | undefined;
+  let detailRowRef: HTMLDivElement | undefined;
+  let metaCardRef: HTMLDivElement | undefined;
+  let commitInfoRef: HTMLDivElement | undefined;
+  let startDetailRatio = layout.historyDetailRatio;
+  let startSplitHeight = 600;
+  let startMetaWidth = layout.historyMetaWidth;
+  let startCommitInfoHeight = 120;
+  let virtualMeasureRaf = 0;
+
   const [selectedOid, setSelectedOid] = createSignal<string | null>(null);
   const [detail, setDetail] = createSignal<CommitDetail | null>(null);
   const [selectedFile, setSelectedFile] = createSignal<string | null>(null);
@@ -128,7 +147,46 @@ export function HistoryView() {
   onCleanup(() => {
     const id = debounceTimer();
     if (id) clearTimeout(id);
+    if (virtualMeasureRaf) cancelAnimationFrame(virtualMeasureRaf);
   });
+
+  const scheduleVirtualMeasure = () => {
+    if (virtualMeasureRaf) return;
+    virtualMeasureRaf = requestAnimationFrame(() => {
+      virtualMeasureRaf = 0;
+      rowVirtualizer.measure();
+    });
+  };
+
+  const clampDetailRatio = (next: number) => {
+    const totalH = Math.max(320, splitAreaRef?.clientHeight ?? window.innerHeight);
+    const minRatio = Math.max(LAYOUT_LIMITS.historyDetailRatio.min, 160 / totalH);
+    const maxRatio = Math.min(
+      LAYOUT_LIMITS.historyDetailRatio.max,
+      Math.max(minRatio, (totalH - 148) / totalH)
+    );
+    return clampNumber(next, minRatio, maxRatio);
+  };
+
+  const clampMetaWidth = (next: number) => {
+    const totalW = detailRowRef?.clientWidth ?? window.innerWidth;
+    const dynamicMax = Math.min(
+      LAYOUT_LIMITS.historyMetaWidth.max,
+      Math.max(LAYOUT_LIMITS.historyMetaWidth.min, totalW - 320)
+    );
+    return Math.round(clampNumber(next, LAYOUT_LIMITS.historyMetaWidth.min, dynamicMax));
+  };
+
+  const clampCommitInfoHeight = (next: number) => {
+    const cardH = metaCardRef?.clientHeight ?? 320;
+    const dynamicMax = Math.min(
+      LAYOUT_LIMITS.historyCommitInfoHeight.max,
+      Math.max(LAYOUT_LIMITS.historyCommitInfoHeight.min, cardH - 88)
+    );
+    return Math.round(
+      clampNumber(next, LAYOUT_LIMITS.historyCommitInfoHeight.min, dynamicMax)
+    );
+  };
 
   const triggerReload = () => {
     const prev = debounceTimer();
@@ -233,9 +291,9 @@ export function HistoryView() {
   };
 
   return (
-    <div class="flex h-full flex-col gap-2 overflow-hidden">
+    <div class="flex h-full flex-col overflow-hidden">
       {/* Search & Filter Toolbar */}
-      <div class="glass-content flex h-10 shrink-0 items-center gap-2 rounded-xl px-2.5">
+      <div class="glass-content mb-2 flex h-10 shrink-0 items-center gap-2 rounded-xl px-2.5">
         <div class="relative flex flex-1 items-center">
           <Search size={13} class="pointer-events-none absolute left-2.5 opacity-55" />
           <input
@@ -283,8 +341,10 @@ export function HistoryView() {
         </select>
       </div>
 
+      {/* Main Split Area: Top Commit Graph + Bottom Commit Detail */}
+      <div ref={splitAreaRef} class="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Top: Virtualized Canvas Commit Graph */}
-      <div class="glass-content flex flex-1 min-h-[200px] flex-col overflow-hidden rounded-xl">
+      <div class="glass-content flex flex-1 min-h-[140px] flex-col overflow-hidden rounded-xl">
         <div ref={scrollRef} class="flex-1 overflow-auto">
           <div
             style={{
@@ -361,137 +421,249 @@ export function HistoryView() {
       {/* Bottom: Commit Detail & File Diff */}
       <Show when={detail()}>
         {(det) => (
-          <div class="flex h-[42%] min-h-[210px] gap-2 overflow-hidden">
-            <div class="glass-content flex w-[330px] shrink-0 flex-col overflow-hidden rounded-xl p-2.5">
-              <div class="border-b pb-2 mb-2" style={{ "border-color": "var(--divider)" }}>
-                <div class="flex items-start justify-between gap-2">
-                  <div class="font-semibold text-[12.5px] select-text">{det().summary}</div>
-                  <button
-                    class="glass-btn !p-1 shrink-0"
-                    title={t("copyHash")}
-                    onClick={() => {
-                      void navigator.clipboard.writeText(det().oid);
-                      notify("info", `Copied ${det().oid.slice(0, 7)}`);
-                    }}
-                  >
-                    <Copy size={11} />
-                  </button>
-                </div>
-                <Show when={det().body}>
-                  <pre class="mt-1 max-h-16 overflow-y-auto whitespace-pre-wrap text-[11px] text-[var(--text-secondary)] select-text">
-                    {det().body}
-                  </pre>
-                </Show>
-                <div class="mt-1.5 flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
-                  <span>{det().authorName}</span>
-                  <span class="font-mono">{det().oid.slice(0, 10)}</span>
-                </div>
+          <>
+            <ResizeHandle
+              orientation="horizontal"
+              variant="gap"
+              title={t("resizeHeightHint")}
+              onDragStart={() => {
+                startDetailRatio = layout.historyDetailRatio;
+                startSplitHeight = Math.max(320, splitAreaRef?.clientHeight ?? 600);
+              }}
+              onDrag={(dy) => {
+                updateLayout(
+                  "historyDetailRatio",
+                  clampDetailRatio(startDetailRatio - dy / startSplitHeight)
+                );
+                scheduleVirtualMeasure();
+              }}
+              onDragEnd={() => {
+                persistLayout();
+                scheduleVirtualMeasure();
+              }}
+              onStep={(step) => {
+                const h = Math.max(320, splitAreaRef?.clientHeight ?? 600);
+                updateLayout(
+                  "historyDetailRatio",
+                  clampDetailRatio(layout.historyDetailRatio - step / h),
+                  true
+                );
+                scheduleVirtualMeasure();
+              }}
+              onReset={() => {
+                resetLayoutKey("historyDetailRatio");
+                scheduleVirtualMeasure();
+              }}
+            />
 
-                {/* Commit Actions */}
-                <div class="mt-2 flex flex-wrap gap-1">
-                  <button
-                    class="glass-btn !py-0.5 !px-2 text-[10.5px]"
-                    onClick={async () => {
-                      const p = activeRepoPath();
-                      if (!p) return;
-                      const name = prompt("New branch name:");
-                      if (!name?.trim()) return;
-                      await ipc.createBranch(p, name.trim(), det().oid, true).catch(handleError);
-                      await refreshAllActiveRepo();
-                    }}
-                  >
-                    <GitBranch size={10} />
-                    <span>Branch</span>
-                  </button>
-                  <button
-                    class="glass-btn !py-0.5 !px-2 text-[10.5px]"
-                    onClick={async () => {
-                      const p = activeRepoPath();
-                      if (!p) return;
-                      try {
-                        const msg = await ipc.cherryPick(p, [det().oid], false, true);
-                        notify("info", msg || "Cherry-pick done");
-                        await refreshAllActiveRepo();
-                      } catch (err) {
-                        handleError(err);
-                      }
-                    }}
-                  >
-                    <GitCommitHorizontal size={10} />
-                    <span>{t("cherryPick")}</span>
-                  </button>
-                  <button
-                    class="glass-btn !py-0.5 !px-2 text-[10.5px]"
-                    onClick={async () => {
-                      const p = activeRepoPath();
-                      if (!p) return;
-                      try {
-                        const msg = await ipc.revertCommit(p, det().oid, false);
-                        notify("info", msg || "Reverted");
-                        await refreshAllActiveRepo();
-                      } catch (err) {
-                        handleError(err);
-                      }
-                    }}
-                  >
-                    <Undo2 size={10} />
-                    <span>{t("revert")}</span>
-                  </button>
-                  <button
-                    class="glass-btn !py-0.5 !px-2 text-[10.5px]"
-                    onClick={() => setRebaseModalOnto(det().oid)}
-                  >
-                    <Layers size={10} />
-                    <span>Rebase -i</span>
-                  </button>
-                  <button
-                    class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[10.5px]"
-                    onClick={async () => {
-                      const p = activeRepoPath();
-                      if (!p) return;
-                      const mode = prompt("Reset mode: soft / mixed / hard", "mixed");
-                      if (mode !== "soft" && mode !== "mixed" && mode !== "hard") return;
-                      if (mode === "hard" && !confirm("HARD reset discards uncommitted changes. Continue?")) return;
-                      await ipc.resetTo(p, det().oid, mode).catch(handleError);
-                      notify("success", `Reset (${mode}) to ${det().oid.slice(0, 7)}`);
-                      await refreshAllActiveRepo();
-                    }}
-                  >
-                    <RotateCcw size={10} />
-                    <span>Reset</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Changed Files */}
-              <div class="flex-1 overflow-y-auto space-y-0.5">
-                <For each={det().files}>
-                  {(f) => (
-                    <div
-                      class="flex items-center gap-2 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
-                      style={{
-                        background: selectedFile() === f.path ? "var(--accent-soft)" : undefined,
+            <div
+              ref={detailRowRef}
+              class="flex shrink-0 overflow-hidden"
+              style={{
+                height: `${(layout.historyDetailRatio * 100).toFixed(2)}%`,
+                "min-height": "160px",
+                "max-height": "calc(100% - 148px)",
+              }}
+            >
+              <div
+                ref={metaCardRef}
+                class="glass-content flex shrink-0 flex-col overflow-hidden rounded-xl p-2.5"
+                style={{
+                  width: `${layout.historyMetaWidth}px`,
+                  "max-width": "60%",
+                }}
+              >
+                <div
+                  ref={commitInfoRef}
+                  class="shrink-0 overflow-y-auto pb-1.5"
+                  style={
+                    layout.historyCommitInfoHeight !== null
+                      ? {
+                          height: `${layout.historyCommitInfoHeight}px`,
+                          "max-height": "calc(100% - 76px)",
+                        }
+                      : { "max-height": "48%" }
+                  }
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="font-semibold text-[12.5px] select-text">{det().summary}</div>
+                    <button
+                      class="glass-btn !p-1 shrink-0"
+                      title={t("copyHash")}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(det().oid);
+                        notify("info", `Copied ${det().oid.slice(0, 7)}`);
                       }}
-                      onClick={() => void openCommitFile(f.path)}
                     >
-                      <span class="w-3 font-mono text-[10.5px] font-bold text-[var(--accent)]">
-                        {f.status}
-                      </span>
-                      <span class="truncate" title={f.path}>
-                        {f.path}
-                      </span>
-                    </div>
-                  )}
-                </For>
+                      <Copy size={11} />
+                    </button>
+                  </div>
+                  <Show when={det().body}>
+                    <pre class="mt-1 whitespace-pre-wrap text-[11px] text-[var(--text-secondary)] select-text">
+                      {det().body}
+                    </pre>
+                  </Show>
+                  <div class="mt-1.5 flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
+                    <span>{det().authorName}</span>
+                    <span class="font-mono">{det().oid.slice(0, 10)}</span>
+                  </div>
+
+                  {/* Commit Actions */}
+                  <div class="mt-2 flex flex-wrap gap-1">
+                    <button
+                      class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                      onClick={async () => {
+                        const p = activeRepoPath();
+                        if (!p) return;
+                        const name = prompt("New branch name:");
+                        if (!name?.trim()) return;
+                        await ipc.createBranch(p, name.trim(), det().oid, true).catch(handleError);
+                        await refreshAllActiveRepo();
+                      }}
+                    >
+                      <GitBranch size={10} />
+                      <span>Branch</span>
+                    </button>
+                    <button
+                      class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                      onClick={async () => {
+                        const p = activeRepoPath();
+                        if (!p) return;
+                        try {
+                          const msg = await ipc.cherryPick(p, [det().oid], false, true);
+                          notify("info", msg || "Cherry-pick done");
+                          await refreshAllActiveRepo();
+                        } catch (err) {
+                          handleError(err);
+                        }
+                      }}
+                    >
+                      <GitCommitHorizontal size={10} />
+                      <span>{t("cherryPick")}</span>
+                    </button>
+                    <button
+                      class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                      onClick={async () => {
+                        const p = activeRepoPath();
+                        if (!p) return;
+                        try {
+                          const msg = await ipc.revertCommit(p, det().oid, false);
+                          notify("info", msg || "Reverted");
+                          await refreshAllActiveRepo();
+                        } catch (err) {
+                          handleError(err);
+                        }
+                      }}
+                    >
+                      <Undo2 size={10} />
+                      <span>{t("revert")}</span>
+                    </button>
+                    <button
+                      class="glass-btn !py-0.5 !px-2 text-[10.5px]"
+                      onClick={() => setRebaseModalOnto(det().oid)}
+                    >
+                      <Layers size={10} />
+                      <span>Rebase -i</span>
+                    </button>
+                    <button
+                      class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[10.5px]"
+                      onClick={async () => {
+                        const p = activeRepoPath();
+                        if (!p) return;
+                        const mode = prompt("Reset mode: soft / mixed / hard", "mixed");
+                        if (mode !== "soft" && mode !== "mixed" && mode !== "hard") return;
+                        if (mode === "hard" && !confirm("HARD reset discards uncommitted changes. Continue?")) return;
+                        await ipc.resetTo(p, det().oid, mode).catch(handleError);
+                        notify("success", `Reset (${mode}) to ${det().oid.slice(0, 7)}`);
+                        await refreshAllActiveRepo();
+                      }}
+                    >
+                      <RotateCcw size={10} />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+                </div>
+
+                <ResizeHandle
+                  orientation="horizontal"
+                  variant="inline"
+                  class="my-0.5"
+                  title={t("resizeHeightHint")}
+                  onDragStart={() => {
+                    startCommitInfoHeight =
+                      layout.historyCommitInfoHeight ??
+                      commitInfoRef?.getBoundingClientRect().height ??
+                      120;
+                  }}
+                  onDrag={(dy) => {
+                    updateLayout(
+                      "historyCommitInfoHeight",
+                      clampCommitInfoHeight(startCommitInfoHeight + dy)
+                    );
+                  }}
+                  onDragEnd={persistLayout}
+                  onStep={(step) => {
+                    const base =
+                      layout.historyCommitInfoHeight ??
+                      commitInfoRef?.getBoundingClientRect().height ??
+                      120;
+                    updateLayout(
+                      "historyCommitInfoHeight",
+                      clampCommitInfoHeight(base + step),
+                      true
+                    );
+                  }}
+                  onReset={() => resetLayoutKey("historyCommitInfoHeight")}
+                />
+
+                {/* Changed Files */}
+                <div class="min-h-[60px] flex-1 overflow-y-auto space-y-0.5 pt-1">
+                  <For each={det().files}>
+                    {(f) => (
+                      <div
+                        class="flex items-center gap-2 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                        style={{
+                          background: selectedFile() === f.path ? "var(--accent-soft)" : undefined,
+                        }}
+                        onClick={() => void openCommitFile(f.path)}
+                      >
+                        <span class="w-3 font-mono text-[10.5px] font-bold text-[var(--accent)]">
+                          {f.status}
+                        </span>
+                        <span class="truncate" title={f.path}>
+                          {f.path}
+                        </span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </div>
+
+              <ResizeHandle
+                orientation="vertical"
+                variant="gap"
+                title={t("resizeWidthHint")}
+                onDragStart={() => {
+                  startMetaWidth = layout.historyMetaWidth;
+                }}
+                onDrag={(dx) => {
+                  updateLayout("historyMetaWidth", clampMetaWidth(startMetaWidth + dx));
+                }}
+                onDragEnd={persistLayout}
+                onStep={(step) => {
+                  updateLayout("historyMetaWidth", clampMetaWidth(layout.historyMetaWidth + step), true);
+                }}
+                onReset={() => resetLayoutKey("historyMetaWidth")}
+              />
+
+              <div class="min-w-0 flex-1">
+                <HunkDiffViewer diff={fileDiff()} />
               </div>
             </div>
-
-            <div class="min-w-0 flex-1">
-              <HunkDiffViewer diff={fileDiff()} />
-            </div>
-          </div>
+          </>
         )}
       </Show>
+      </div>
     </div>
   );
 }

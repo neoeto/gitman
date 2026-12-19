@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Command, FolderGit2, Layers, Settings, Sparkles } from "lucide-solid";
 import {
+  notify,
   openPathAsTab,
   paletteOpen,
   repos,
@@ -8,8 +9,10 @@ import {
   setAddWtModalOpen,
   setPaletteOpen,
   setSettingsOpen,
+  t,
   updatePrefs,
 } from "@/stores/appStore";
+import { resetAllLayout } from "@/stores/layoutStore";
 
 interface PaletteAction {
   id: string;
@@ -31,6 +34,15 @@ export function CommandPalette() {
       { id: "a-glass-liquid", label: "Glass Mode: Liquid Glass", group: "Appearance", run: () => void updatePrefs({ glassMode: "liquid" }) },
       { id: "a-glass-frosted", label: "Glass Mode: Frosted Glass", group: "Appearance", run: () => void updatePrefs({ glassMode: "frosted" }) },
       { id: "a-glass-solid", label: "Glass Mode: Solid (Performance)", group: "Appearance", run: () => void updatePrefs({ glassMode: "solid" }) },
+      {
+        id: "a-reset-layout",
+        label: "Layout: Reset All Panel Sizes",
+        group: "Appearance",
+        run: () => {
+          resetAllLayout();
+          notify("info", t("layoutResetDone"));
+        },
+      },
       { id: "a-settings", label: "Open Settings", group: "App", run: () => setSettingsOpen(true) },
     ];
     for (const r of repos()) {

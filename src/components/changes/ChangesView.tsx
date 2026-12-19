@@ -15,6 +15,15 @@ import {
   t,
 } from "@/stores/appStore";
 import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
+import { ResizeHandle } from "@/components/common/ResizeHandle";
+import {
+  clampNumber,
+  LAYOUT_LIMITS,
+  layout,
+  persistLayout,
+  resetLayoutKey,
+  updateLayout,
+} from "@/stores/layoutStore";
 
 export function ChangesView() {
   const [selected, setSelected] = createSignal<{ entry: StatusEntry; staged: boolean } | null>(null);
@@ -25,6 +34,31 @@ export function ChangesView() {
   const [signOff, setSignOff] = createSignal(false);
   const [noVerify, setNoVerify] = createSignal(false);
   const [committing, setCommitting] = createSignal(false);
+
+  let containerRef: HTMLDivElement | undefined;
+  let leftColRef: HTMLDivElement | undefined;
+  let startLeftWidth = layout.changesLeftWidth;
+  let startComposerHeight = layout.changesComposerHeight;
+
+  const clampLeftWidth = (next: number) => {
+    const totalW = containerRef?.clientWidth ?? window.innerWidth;
+    const dynamicMax = Math.min(
+      LAYOUT_LIMITS.changesLeftWidth.max,
+      Math.max(LAYOUT_LIMITS.changesLeftWidth.min, totalW - 320)
+    );
+    return Math.round(clampNumber(next, LAYOUT_LIMITS.changesLeftWidth.min, dynamicMax));
+  };
+
+  const clampComposerHeight = (next: number) => {
+    const colH = leftColRef?.clientHeight ?? window.innerHeight;
+    const dynamicMax = Math.min(
+      LAYOUT_LIMITS.changesComposerHeight.max,
+      Math.max(LAYOUT_LIMITS.changesComposerHeight.min, colH - 128)
+    );
+    return Math.round(
+      clampNumber(next, LAYOUT_LIMITS.changesComposerHeight.min, dynamicMax)
+    );
+  };
 
   const loadDiff = async (entry: StatusEntry, staged: boolean) => {
     const p = activeRepoPath();
@@ -220,10 +254,17 @@ export function ChangesView() {
   };
 
   return (
-    <div class="flex h-full gap-2 overflow-hidden">
+    <div ref={containerRef} class="flex h-full overflow-hidden">
       {/* Left: File lists + Commit composer */}
-      <div class="flex w-[320px] shrink-0 flex-col gap-2 overflow-hidden">
-        <div class="glass-content flex flex-1 flex-col overflow-hidden rounded-xl p-2">
+      <div
+        ref={leftColRef}
+        class="flex shrink-0 flex-col overflow-hidden"
+        style={{
+          width: `${layout.changesLeftWidth}px`,
+          "max-width": "60%",
+        }}
+      >
+        <div class="glass-content flex flex-1 min-h-[120px] flex-col overflow-hidden rounded-xl p-2">
           <div class="flex-1 overflow-y-auto space-y-3">
             <Show when={totalCount() === 0}>
               <div class="flex h-full flex-col items-center justify-center gap-2 text-center text-[12px] text-[var(--text-muted)]">
@@ -302,10 +343,37 @@ export function ChangesView() {
           </div>
         </div>
 
+        <ResizeHandle
+          orientation="horizontal"
+          variant="gap"
+          title={t("resizeHeightHint")}
+          onDragStart={() => {
+            startComposerHeight = layout.changesComposerHeight;
+          }}
+          onDrag={(dy) => {
+            updateLayout("changesComposerHeight", clampComposerHeight(startComposerHeight - dy));
+          }}
+          onDragEnd={persistLayout}
+          onStep={(step) => {
+            updateLayout(
+              "changesComposerHeight",
+              clampComposerHeight(layout.changesComposerHeight - step),
+              true
+            );
+          }}
+          onReset={() => resetLayoutKey("changesComposerHeight")}
+        />
+
         {/* Commit Composer */}
-        <div class="glass-content flex shrink-0 flex-col gap-2 rounded-xl p-2.5">
+        <div
+          class="glass-content flex shrink-0 flex-col gap-2 overflow-hidden rounded-xl p-2.5"
+          style={{
+            height: `${layout.changesComposerHeight}px`,
+            "max-height": "68%",
+          }}
+        >
           <input
-            class="glass-input w-full text-[12px]"
+            class="glass-input w-full shrink-0 text-[12px]"
             placeholder={t("commitSummary")}
             value={summary()}
             onInput={(e) => setSummary(e.currentTarget.value)}
@@ -314,13 +382,12 @@ export function ChangesView() {
             }}
           />
           <textarea
-            class="glass-input w-full resize-none text-[12px]"
-            rows={3}
+            class="glass-input w-full flex-1 min-h-[48px] resize-none text-[12px]"
             placeholder={t("commitBody")}
             value={body()}
             onInput={(e) => setBody(e.currentTarget.value)}
           />
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
+          <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
             <label class="flex items-center gap-1 cursor-pointer">
               <input
                 type="checkbox"
@@ -347,7 +414,7 @@ export function ChangesView() {
             </label>
           </div>
           <button
-            class="glass-btn glass-btn-primary w-full py-1.5 font-medium"
+            class="glass-btn glass-btn-primary w-full shrink-0 py-1.5 font-medium"
             disabled={committing() || !summary().trim() || ((repoStatus()?.staged.length ?? 0) === 0 && !amend())}
             onClick={() => void handleCommit()}
             ref={attachSheen}
@@ -356,6 +423,23 @@ export function ChangesView() {
           </button>
         </div>
       </div>
+
+      <ResizeHandle
+        orientation="vertical"
+        variant="gap"
+        title={t("resizeWidthHint")}
+        onDragStart={() => {
+          startLeftWidth = layout.changesLeftWidth;
+        }}
+        onDrag={(dx) => {
+          updateLayout("changesLeftWidth", clampLeftWidth(startLeftWidth + dx));
+        }}
+        onDragEnd={persistLayout}
+        onStep={(step) => {
+          updateLayout("changesLeftWidth", clampLeftWidth(layout.changesLeftWidth + step), true);
+        }}
+        onReset={() => resetLayoutKey("changesLeftWidth")}
+      />
 
       {/* Right: Hunk Diff */}
       <div class="min-w-0 flex-1">

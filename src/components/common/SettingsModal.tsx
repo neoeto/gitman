@@ -21,6 +21,7 @@ import {
   t,
   updatePrefs,
 } from "@/stores/appStore";
+import { resetAllLayout } from "@/stores/layoutStore";
 
 export function SettingsModal() {
   const glassOptions: { id: GlassMode; label: () => string; desc: string }[] = [
@@ -399,6 +400,27 @@ export function SettingsModal() {
                 />
                 Fetch with --prune
               </label>
+            </div>
+
+            {/* Panel Layout */}
+            <div
+              class="flex items-center justify-between gap-3 border-t pt-3"
+              style={{ "border-color": "var(--divider)" }}
+            >
+              <div class="text-[12px] font-semibold text-[var(--text-secondary)]">
+                {t("resetLayout")}
+              </div>
+              <button
+                type="button"
+                class="glass-btn !py-1 !px-2.5 text-[11.5px]"
+                onClick={() => {
+                  resetAllLayout();
+                  notify("info", t("layoutResetDone"));
+                }}
+              >
+                <RotateCcw size={12} />
+                <span>{t("resetLayout")}</span>
+              </button>
             </div>
 
             {/* Git Executable */}

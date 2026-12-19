@@ -2,6 +2,15 @@ import { createSignal, For, Show } from "solid-js";
 import { Columns2, Eye, History, Rows3, Undo2, Plus, Minus } from "lucide-solid";
 import type { ParsedDiff } from "@/lib/types";
 import { prefs, setBlameTarget, t, updatePrefs } from "@/stores/appStore";
+import { ResizeHandle } from "@/components/common/ResizeHandle";
+import {
+  clampNumber,
+  LAYOUT_LIMITS,
+  layout,
+  persistLayout,
+  resetLayoutKey,
+  updateLayout,
+} from "@/stores/layoutStore";
 
 interface HunkDiffViewerProps {
   diff: ParsedDiff | null;
@@ -16,6 +25,12 @@ interface HunkDiffViewerProps {
 
 export function HunkDiffViewer(props: HunkDiffViewerProps) {
   const [selectedLines, setSelectedLines] = createSignal<Record<string, boolean>>({});
+  let bodyRef: HTMLDivElement | undefined;
+  let splitStartRatio = layout.diffSplitRatio;
+  let splitWidth = 600;
+
+  const clampSplitRatio = (next: number) =>
+    clampNumber(next, LAYOUT_LIMITS.diffSplitRatio.min, LAYOUT_LIMITS.diffSplitRatio.max);
 
   const toggleLine = (hunkIdx: number, lineIdx: number) => {
     const key = `${hunkIdx}:${lineIdx}`;
@@ -108,7 +123,7 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
             </div>
 
             {/* Body */}
-            <div class="flex-1 overflow-auto font-mono select-text" style={{ "font-size": `${prefs().fontSize}px` }}>
+            <div ref={bodyRef} class="flex-1 overflow-auto font-mono select-text" style={{ "font-size": `${prefs().fontSize}px` }}>
               <Show when={d().isBinary}>
                 <div class="p-6 text-center text-[var(--text-muted)]">
                   Binary file changed (preview unavailable for non-text binary).
@@ -260,7 +275,43 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
 
                       {/* Split mode */}
                       <Show when={prefs().diffMode === "split"}>
-                        <div class="grid grid-cols-2 divide-x" style={{ "border-color": "var(--divider)" }}>
+                        <div
+                          class="relative grid divide-x"
+                          style={{
+                            "border-color": "var(--divider)",
+                            "grid-template-columns": `${(layout.diffSplitRatio * 100).toFixed(2)}% ${(
+                              (1 - layout.diffSplitRatio) *
+                              100
+                            ).toFixed(2)}%`,
+                          }}
+                        >
+                          <ResizeHandle
+                            orientation="vertical"
+                            variant="inline"
+                            class="!absolute top-0 bottom-0 -translate-x-1/2"
+                            style={{ left: `${(layout.diffSplitRatio * 100).toFixed(2)}%` }}
+                            title={t("resizeWidthHint")}
+                            onDragStart={() => {
+                              splitStartRatio = layout.diffSplitRatio;
+                              splitWidth = Math.max(200, bodyRef?.clientWidth ?? 600);
+                            }}
+                            onDrag={(dx) => {
+                              updateLayout(
+                                "diffSplitRatio",
+                                clampSplitRatio(splitStartRatio + dx / splitWidth)
+                              );
+                            }}
+                            onDragEnd={persistLayout}
+                            onStep={(step) => {
+                              const w = Math.max(200, bodyRef?.clientWidth ?? 600);
+                              updateLayout(
+                                "diffSplitRatio",
+                                clampSplitRatio(layout.diffSplitRatio + step / w),
+                                true
+                              );
+                            }}
+                            onReset={() => resetLayoutKey("diffSplitRatio")}
+                          />
                           <For each={hunk.lines}>
                             {(line) => (
                               <>

@@ -143,7 +143,7 @@ export function Sidebar() {
     "flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer";
 
   return (
-    <aside class="glass-panel flex w-[252px] shrink-0 flex-col overflow-hidden rounded-2xl m-2 mr-0">
+    <aside class="glass-panel flex flex-1 min-w-0 flex-col overflow-hidden rounded-2xl m-2 mr-0">
       {/* Quick Repo actions */}
       <div class="flex items-center gap-1.5 border-b p-2" style={{ "border-color": "var(--divider)" }}>
         <button class="glass-btn flex-1 !py-1 text-[11.5px]" onClick={() => void handleOpenRepo()}>

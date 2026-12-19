@@ -45,8 +45,17 @@ import { AddWorktreeModal } from "@/components/worktree/AddWorktreeModal";
 import { CloneModal } from "@/components/repo/CloneModal";
 import { BlameModal } from "@/components/diff/BlameModal";
 import { CommandPalette } from "@/components/common/CommandPalette";
+import { ResizeHandle } from "@/components/common/ResizeHandle";
 import { SettingsModal } from "@/components/common/SettingsModal";
 import { ToastHost } from "@/components/common/Toast";
+import {
+  clampNumber,
+  LAYOUT_LIMITS,
+  layout,
+  persistLayout,
+  resetLayoutKey,
+  updateLayout,
+} from "@/stores/layoutStore";
 
 export default function App() {
   onMount(() => {
@@ -81,6 +90,18 @@ export default function App() {
     () => !(sidebarCollapsed() || isConflictFullScreen()),
     175
   );
+
+  let workspaceRowRef: HTMLDivElement | undefined;
+  let sidebarDragStartWidth = layout.sidebarWidth;
+
+  const clampSidebarWidth = (next: number) => {
+    const rowWidth = workspaceRowRef?.clientWidth ?? window.innerWidth;
+    const dynamicMax = Math.min(
+      LAYOUT_LIMITS.sidebarWidth.max,
+      Math.max(LAYOUT_LIMITS.sidebarWidth.min, rowWidth - 360)
+    );
+    return Math.round(clampNumber(next, LAYOUT_LIMITS.sidebarWidth.min, dynamicMax));
+  };
 
   // Lazy-mount & keep main views alive so switching tabs never remounts DOM or re-fetches IPC mid-animation
   const [mountedViews, setMountedViews] = createSignal<Record<string, boolean>>({
@@ -180,7 +201,7 @@ export default function App() {
 
       <TitleBar />
 
-      <div class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+      <div ref={workspaceRowRef} class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <div
           class={`sidebar-shell flex h-full ${
             sidebarPhase() === "opening"
@@ -189,11 +210,35 @@ export default function App() {
               ? "slide-left-closing"
               : ""
           }`}
-          style={{ display: sidebarPhase() === "closed" ? "none" : undefined }}
+          style={{
+            width: `${layout.sidebarWidth}px`,
+            "max-width": "48vw",
+            display: sidebarPhase() === "closed" ? "none" : undefined,
+          }}
           aria-hidden={sidebarPhase() === "closed" || sidebarPhase() === "closing"}
         >
           <Sidebar />
         </div>
+
+        <Show when={sidebarPhase() === "open"}>
+          <ResizeHandle
+            orientation="vertical"
+            variant="gap"
+            class="-mr-2"
+            title={t("resizeWidthHint")}
+            onDragStart={() => {
+              sidebarDragStartWidth = layout.sidebarWidth;
+            }}
+            onDrag={(dx) => {
+              updateLayout("sidebarWidth", clampSidebarWidth(sidebarDragStartWidth + dx));
+            }}
+            onDragEnd={persistLayout}
+            onStep={(step) => {
+              updateLayout("sidebarWidth", clampSidebarWidth(layout.sidebarWidth + step), true);
+            }}
+            onReset={() => resetLayoutKey("sidebarWidth")}
+          />
+        </Show>
 
         <main class="flex min-w-0 flex-1 flex-col overflow-hidden">
           <Show when={!gitEnv()}>

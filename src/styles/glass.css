@@ -681,13 +681,15 @@
  * Single layout snap + GPU transform/opacity slide so main content never reflows mid-animation. */
 .sidebar-shell {
   width: 260px;
+  min-width: 180px;
   flex-shrink: 0;
   overflow: hidden;
   contain: layout style;
 }
 
 .conflict-filelist-shell {
-  width: 228px;
+  width: 220px;
+  min-width: 160px;
   flex-shrink: 0;
   overflow: hidden;
   contain: layout style;
@@ -733,8 +735,7 @@
 
 /* Collapsible bottom drawer (Base ancestor pane) */
 .drawer-bottom-shell {
-  height: 24%;
-  min-height: 130px;
+  min-height: 100px;
   overflow: hidden;
   contain: layout style;
 }
@@ -882,6 +883,116 @@
 /* Conflict workbench elevation on maximize (static shadow, no per-frame repaint transition) */
 .conflict-workbench.maximized {
   box-shadow: var(--glass-shadow-float);
+}
+
+/* ============================================================
+ * Resizable Panel Splitters (Liquid Glass accent indicator)
+ * ============================================================ */
+.resize-handle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+  touch-action: none;
+  outline: none;
+  z-index: 15;
+}
+
+.resize-handle-vertical {
+  cursor: col-resize;
+  height: 100%;
+}
+
+.resize-handle-vertical.resize-handle-gap {
+  width: 8px;
+}
+
+.resize-handle-vertical.resize-handle-inline {
+  width: 6px;
+}
+
+.resize-handle-horizontal {
+  cursor: row-resize;
+  width: 100%;
+}
+
+.resize-handle-horizontal.resize-handle-gap {
+  height: 8px;
+}
+
+.resize-handle-horizontal.resize-handle-inline {
+  height: 7px;
+}
+
+.resize-handle-bar {
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 140ms ease, opacity 140ms ease, transform 140ms ease;
+}
+
+.resize-handle-vertical .resize-handle-bar {
+  width: 2.5px;
+  height: 36px;
+  max-height: 60%;
+}
+
+.resize-handle-horizontal .resize-handle-bar {
+  height: 2.5px;
+  width: 36px;
+  max-width: 60%;
+}
+
+.resize-handle-inline.resize-handle-horizontal .resize-handle-bar {
+  width: 100%;
+  max-width: none;
+  height: 1px;
+  background: var(--divider);
+}
+
+.resize-handle:hover .resize-handle-bar,
+.resize-handle:focus-visible .resize-handle-bar {
+  background: var(--accent);
+  opacity: 0.72;
+}
+
+.resize-handle-inline.resize-handle-horizontal:hover .resize-handle-bar,
+.resize-handle-inline.resize-handle-horizontal:focus-visible .resize-handle-bar {
+  height: 2.5px;
+  opacity: 0.85;
+}
+
+.resize-handle.dragging .resize-handle-bar {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.resize-handle-vertical.dragging .resize-handle-bar {
+  height: 64px;
+  width: 3px;
+}
+
+.resize-handle-horizontal.dragging .resize-handle-bar {
+  width: 64px;
+  height: 3px;
+}
+
+.resize-handle-inline.resize-handle-horizontal.dragging .resize-handle-bar {
+  width: 100%;
+  height: 2.5px;
+}
+
+body.is-resizing-col,
+body.is-resizing-col * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-resizing-row,
+body.is-resizing-row * {
+  cursor: row-resize !important;
+  user-select: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
