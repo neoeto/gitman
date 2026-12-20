@@ -971,6 +971,119 @@
   color: var(--danger);
 }
 
+/* Liquid Glass Custom Select */
+.glass-select-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: var(--radius-control);
+  background: var(--glass-pill-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0.5px var(--glass-highlight-top), 0 1px 2px rgba(15, 23, 42, 0.05);
+  color: var(--text-primary);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.glass-select-trigger:hover:not(:disabled) {
+  background: var(--glass-pill-hover);
+  border-color: var(--glass-highlight-top);
+}
+
+.glass-select-trigger:focus-visible,
+.glass-select-trigger.open {
+  background: var(--glass-content-bg);
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0.5px var(--glass-highlight-top),
+    0 0 0 3px var(--accent-soft);
+}
+
+.glass-select-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.glass-select-chevron {
+  transition: transform 150ms var(--ease-spring), opacity 120ms ease;
+}
+
+.glass-select-chevron.open {
+  transform: rotate(180deg);
+  opacity: 0.9;
+}
+
+.glass-select-menu {
+  position: fixed;
+  z-index: 80;
+  animation: selectMenuIn 125ms var(--ease-pop) both;
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+.glass-select-menu.flip-up {
+  transform-origin: bottom center;
+  animation-name: selectMenuInUp;
+}
+
+@keyframes selectMenuIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes selectMenuInUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.glass-select-option {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 5.5px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 85ms ease, color 85ms ease;
+}
+
+.glass-select-option:hover:not(:disabled),
+.glass-select-option.active:not(:disabled) {
+  background: var(--glass-pill-hover);
+}
+
+.glass-select-option.selected:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.glass-select-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .glass-context-item-danger:hover:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger);
@@ -1207,7 +1320,8 @@ body.is-resizing-row * {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chevron-rot {
+  .chevron-rot,
+  .glass-select-chevron {
     transition-duration: 0.01ms !important;
   }
   .slide-left-opening,
@@ -1220,7 +1334,8 @@ body.is-resizing-row * {
   .modal-card,
   .toast-enter,
   .banner-enter,
-  .glass-context-menu {
+  .glass-context-menu,
+  .glass-select-menu {
     animation-duration: 0.01ms !important;
   }
 }

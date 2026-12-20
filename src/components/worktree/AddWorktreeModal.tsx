@@ -1,7 +1,8 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import { Layers, X } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
+import { GlassSelect } from "@/components/common/GlassSelect";
 import {
   activeRepoPath,
   addWtModalOpen,
@@ -116,19 +117,20 @@ export function AddWorktreeModal() {
           <Show when={mode() === "existing"}>
             <div>
               <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">Branch</label>
-              <select
-                class="glass-input w-full"
+              <GlassSelect
+                class="w-full"
+                placeholder="Select branch..."
                 value={branch()}
-                onChange={(e) => {
-                  setBranch(e.currentTarget.value);
-                  suggestPath(e.currentTarget.value);
+                options={localBranches().map((b) => ({
+                  value: b.name,
+                  label: b.name,
+                  hint: b.checkedOutIn ? "in use" : undefined,
+                }))}
+                onChange={(val) => {
+                  setBranch(val);
+                  suggestPath(val);
                 }}
-              >
-                <option value="">Select branch...</option>
-                <For each={localBranches()}>
-                  {(b) => <option value={b.name}>{b.name}{b.checkedOutIn ? " (in use)" : ""}</option>}
-                </For>
-              </select>
+              />
             </div>
           </Show>
 

@@ -3,6 +3,7 @@ import { Portal } from "solid-js/web";
 import { ArrowDown, ArrowUp, GripVertical, Layers, RotateCcw, X } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
 import type { RebaseStep } from "@/lib/types";
+import { GlassSelect, type GlassSelectOption } from "@/components/common/GlassSelect";
 import {
   activeRepoPath,
   handleError,
@@ -13,7 +14,14 @@ import {
   t,
 } from "@/stores/appStore";
 
-const ACTIONS: RebaseStep["action"][] = ["pick", "reword", "edit", "squash", "fixup", "drop"];
+const ACTION_OPTIONS: GlassSelectOption<RebaseStep["action"]>[] = [
+  { value: "pick", label: "pick" },
+  { value: "reword", label: "reword", color: "var(--accent)" },
+  { value: "edit", label: "edit", color: "var(--warning)" },
+  { value: "squash", label: "squash", color: "var(--purple)" },
+  { value: "fixup", label: "fixup", color: "var(--purple)" },
+  { value: "drop", label: "drop", color: "var(--danger)" },
+];
 
 export function InteractiveRebaseModal() {
   const [initialSteps, setInitialSteps] = createSignal<RebaseStep[]>([]);
@@ -51,6 +59,7 @@ export function InteractiveRebaseModal() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !running()) {
+        if (document.querySelector(".glass-select-menu")) return;
         e.preventDefault();
         e.stopPropagation();
         setRebaseModalOnto(null);
@@ -321,17 +330,16 @@ export function InteractiveRebaseModal() {
                           >
                             <GripVertical size={13} />
                           </button>
-                          <select
-                            class="glass-input !py-0.5 !px-2 text-[11.5px] font-semibold"
+                          <GlassSelect
+                            size="xs"
+                            class="shrink-0 w-[86px] font-semibold"
+                            minMenuWidth={112}
                             style={actionStyle(step.action)}
                             disabled={running()}
                             value={step.action}
-                            onChange={(e) =>
-                              setAction(idx(), e.currentTarget.value as RebaseStep["action"])
-                            }
-                          >
-                            <For each={ACTIONS}>{(a) => <option value={a}>{a}</option>}</For>
-                          </select>
+                            options={ACTION_OPTIONS}
+                            onChange={(val) => setAction(idx(), val)}
+                          />
                           <span class="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
                             {step.shortOid}
                           </span>

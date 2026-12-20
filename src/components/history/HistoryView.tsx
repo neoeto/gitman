@@ -76,6 +76,7 @@ import { SquashCommitsModal } from "@/components/history/SquashCommitsModal";
 import { CreateTagModal, type CreateTagTarget } from "@/components/history/CreateTagModal";
 import { ApplyPatchModal } from "@/components/history/ApplyPatchModal";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
+import { GlassSelect, type GlassSelectOption } from "@/components/common/GlassSelect";
 import {
   ContextMenu,
   type ContextMenuEntry,
@@ -1125,21 +1126,28 @@ export function HistoryView() {
             triggerReload();
           }}
         />
-        <select
-          class="glass-input !py-1 text-[12px]"
+        <GlassSelect
+          size="sm"
+          class="shrink-0 min-w-[96px]"
+          align="right"
+          minMenuWidth={136}
           value={historyScope() === "all" || historyScope() === "head" ? historyScope() : "branch"}
-          onChange={(e) => {
-            if (e.currentTarget.value === "all" || e.currentTarget.value === "head") {
-              setHistoryScope(e.currentTarget.value);
+          options={(() => {
+            const opts: GlassSelectOption[] = [
+              { value: "all", label: "All Refs" },
+              { value: "head", label: "HEAD" },
+            ];
+            if (historyScope() !== "all" && historyScope() !== "head") {
+              opts.push({ value: "branch", label: historyScope() });
+            }
+            return opts;
+          })()}
+          onChange={(val) => {
+            if (val === "all" || val === "head") {
+              setHistoryScope(val);
             }
           }}
-        >
-          <option value="all">All Refs</option>
-          <option value="head">HEAD</option>
-          <Show when={historyScope() !== "all" && historyScope() !== "head"}>
-            <option value="branch">{historyScope()}</option>
-          </Show>
-        </select>
+        />
         <button
           type="button"
           class="glass-btn !py-1 !px-2.5 text-[12px] shrink-0"
