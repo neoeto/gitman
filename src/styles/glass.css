@@ -31,9 +31,13 @@
   --diff-add-bg: rgba(22, 163, 74, 0.15);
   --diff-add-gutter: rgba(22, 163, 74, 0.24);
   --diff-add-text: #14532d;
+  --diff-add-word-bg: rgba(22, 163, 74, 0.34);
+  --diff-add-word-ring: rgba(21, 128, 61, 0.28);
   --diff-del-bg: rgba(220, 38, 38, 0.13);
   --diff-del-gutter: rgba(220, 38, 38, 0.22);
   --diff-del-text: #7f1d1d;
+  --diff-del-word-bg: rgba(220, 38, 38, 0.3);
+  --diff-del-word-ring: rgba(185, 28, 28, 0.26);
   --diff-hunk-bg: rgba(2, 132, 199, 0.09);
   --diff-hunk-text: #0369a1;
 
@@ -156,9 +160,13 @@
   --diff-add-bg: rgba(34, 197, 94, 0.16);
   --diff-add-gutter: rgba(34, 197, 94, 0.28);
   --diff-add-text: #bbf7d0;
+  --diff-add-word-bg: rgba(34, 197, 94, 0.38);
+  --diff-add-word-ring: rgba(74, 222, 128, 0.3);
   --diff-del-bg: rgba(239, 68, 68, 0.18);
   --diff-del-gutter: rgba(239, 68, 68, 0.3);
   --diff-del-text: #fecaca;
+  --diff-del-word-bg: rgba(239, 68, 68, 0.4);
+  --diff-del-word-ring: rgba(248, 113, 113, 0.32);
   --diff-hunk-bg: rgba(56, 189, 248, 0.11);
   --diff-hunk-text: #7dd3fc;
 
@@ -1317,6 +1325,19 @@ body.is-resizing-row * {
 
 .tok-invalid {
   color: var(--danger);
+}
+
+/* Inline word-level diff emphasis (preserves inner syntax token colors) */
+.diff-word-add {
+  background: var(--diff-add-word-bg);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 0.5px var(--diff-add-word-ring);
+}
+
+.diff-word-del {
+  background: var(--diff-del-word-bg);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 0.5px var(--diff-del-word-ring);
 }
 
 @media (prefers-reduced-motion: reduce) {

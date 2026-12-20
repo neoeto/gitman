@@ -44,6 +44,7 @@ const defaultPrefs: Preferences = {
   diffMode: "unified",
   fontSize: 12,
   ignoreWhitespace: false,
+  wordDiff: true,
   fetchPrune: true,
   customGitPath: null,
   backgroundKind: "default",

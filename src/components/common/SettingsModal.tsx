@@ -379,8 +379,8 @@ export function SettingsModal() {
               </div>
             </div>
 
-            {/* Font size & Fetch prune */}
-            <div class="flex items-center justify-between gap-4">
+            {/* Font size, Word Diff & Fetch prune */}
+            <div class="flex flex-wrap items-center justify-between gap-4">
               <label class="flex items-center gap-2 text-[12px]">
                 <span class="text-[var(--text-secondary)]">Code Font Size:</span>
                 <input
@@ -391,6 +391,14 @@ export function SettingsModal() {
                   value={prefs().fontSize}
                   onInput={(e) => void updatePrefs({ fontSize: Number(e.currentTarget.value) || 12 })}
                 />
+              </label>
+              <label class="flex items-center gap-2 text-[12px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prefs().wordDiff ?? true}
+                  onChange={(e) => void updatePrefs({ wordDiff: e.currentTarget.checked })}
+                />
+                {t("wordDiff")}
               </label>
               <label class="flex items-center gap-2 text-[12px] cursor-pointer">
                 <input

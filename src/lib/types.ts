@@ -35,6 +35,7 @@ export interface Preferences {
   diffMode: DiffMode;
   fontSize: number;
   ignoreWhitespace: boolean;
+  wordDiff: boolean;
   fetchPrune: boolean;
   customGitPath: string | null;
   backgroundKind: BackgroundKind;

@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { Language } from "@codemirror/language";
-import { Columns2, Eye, FileSearch, History, Rows3, Undo2, Plus, Minus } from "lucide-solid";
+import { Columns2, Eye, FileSearch, Highlighter, History, Rows3, Undo2, Plus, Minus } from "lucide-solid";
 import { getCachedLanguage, loadLanguage } from "@/lib/langLoader";
 import { highlightDiffHunks } from "@/lib/syntaxHighlight";
+import { buildSplitRows, computeHunksWordDiff } from "@/lib/wordDiff";
 import type { ParsedDiff } from "@/lib/types";
 import { prefs, setBlameTarget, setFileHistoryTarget, t, updatePrefs } from "@/stores/appStore";
 import { HighlightedLine } from "@/components/common/HighlightedLine";
@@ -61,6 +62,22 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
     const d = props.diff;
     if (!d || d.isBinary || d.hunks.length === 0) return [];
     return highlightDiffHunks(d.hunks, syntaxLang());
+  });
+
+  const wordDiffHunks = createMemo(() => {
+    const d = props.diff;
+    if (!d || d.isBinary || d.hunks.length === 0 || !(prefs().wordDiff ?? true)) {
+      return [];
+    }
+    return computeHunksWordDiff(d.hunks);
+  });
+
+  const splitRowsByHunk = createMemo(() => {
+    const d = props.diff;
+    if (!d || d.isBinary || d.hunks.length === 0 || prefs().diffMode !== "split") {
+      return [];
+    }
+    return d.hunks.map((hunk) => buildSplitRows(hunk));
   });
 
   const clampSplitRatio = (next: number) =>
@@ -126,6 +143,14 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
               </div>
 
               <div class="flex shrink-0 items-center gap-1">
+                <button
+                  class={`glass-btn !py-0.5 !px-2 text-[11px] ${(prefs().wordDiff ?? true) ? "!border-[var(--accent)]" : ""}`}
+                  onClick={() => void updatePrefs({ wordDiff: !(prefs().wordDiff ?? true) })}
+                  title={t("wordDiff")}
+                >
+                  <Highlighter size={11} />
+                  <span>{t("wordDiffShort")}</span>
+                </button>
                 <button
                   class={`glass-btn !py-0.5 !px-2 text-[11px] ${prefs().ignoreWhitespace ? "!border-[var(--accent)]" : ""}`}
                   onClick={() => void updatePrefs({ ignoreWhitespace: !prefs().ignoreWhitespace })}
@@ -321,6 +346,7 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                                       <HighlightedLine
                                         tokens={highlightedHunks()[hIdx()]?.[lIdx()]}
                                         fallback={line.content}
+                                        inlineDiff={wordDiffHunks()[hIdx()]?.[lIdx()]}
                                       />
                                     </td>
                                   </tr>
@@ -370,69 +396,83 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                             }}
                             onReset={() => resetLayoutKey("diffSplitRatio")}
                           />
-                          <For each={hunk.lines}>
-                            {(line, lIdx) => (
-                              <>
-                                <div
-                                  class={`flex gap-2 px-2 whitespace-pre overflow-x-auto ${
-                                    line.kind === "meta" ? "italic" : ""
-                                  }`}
-                                  style={{
-                                    background: line.kind === "del" ? "var(--diff-del-bg)" : undefined,
-                                    color:
-                                      line.kind === "meta"
+                          <For each={splitRowsByHunk()[hIdx()] ?? []}>
+                            {(row) => {
+                              const left = row.left;
+                              const right = row.right;
+                              return (
+                                <>
+                                  <div
+                                    class={`flex gap-2 px-2 whitespace-pre overflow-x-auto ${
+                                      left?.line.kind === "meta" ? "italic" : ""
+                                    }`}
+                                    style={{
+                                      background:
+                                        left?.line.kind === "del" ? "var(--diff-del-bg)" : undefined,
+                                      color: !left
+                                        ? "var(--text-muted)"
+                                        : left.line.kind === "meta"
                                         ? "var(--text-muted)"
                                         : syntaxLang()
                                         ? "var(--text-primary)"
-                                        : line.kind === "del"
+                                        : left.line.kind === "del"
                                         ? "var(--diff-del-text)"
                                         : "var(--text-primary)",
-                                    opacity: line.kind === "add" ? 0.25 : 1,
-                                  }}
-                                >
-                                  <span class="w-8 shrink-0 text-right opacity-50 select-none">
-                                    {line.oldNo ?? ""}
-                                  </span>
-                                  <span>
-                                    <Show when={line.kind !== "add"}>
-                                      <HighlightedLine
-                                        tokens={highlightedHunks()[hIdx()]?.[lIdx()]}
-                                        fallback={line.content}
-                                      />
-                                    </Show>
-                                  </span>
-                                </div>
-                                <div
-                                  class={`flex gap-2 px-2 whitespace-pre overflow-x-auto ${
-                                    line.kind === "meta" ? "italic" : ""
-                                  }`}
-                                  style={{
-                                    background: line.kind === "add" ? "var(--diff-add-bg)" : undefined,
-                                    color:
-                                      line.kind === "meta"
+                                      opacity: !left ? 0.25 : 1,
+                                    }}
+                                  >
+                                    <span class="w-8 shrink-0 text-right opacity-50 select-none">
+                                      {left?.line.oldNo ?? ""}
+                                    </span>
+                                    <span>
+                                      <Show when={left}>
+                                        {(item) => (
+                                          <HighlightedLine
+                                            tokens={highlightedHunks()[hIdx()]?.[item().lineIdx]}
+                                            fallback={item().line.content}
+                                            inlineDiff={wordDiffHunks()[hIdx()]?.[item().lineIdx]}
+                                          />
+                                        )}
+                                      </Show>
+                                    </span>
+                                  </div>
+                                  <div
+                                    class={`flex gap-2 px-2 whitespace-pre overflow-x-auto ${
+                                      right?.line.kind === "meta" ? "italic" : ""
+                                    }`}
+                                    style={{
+                                      background:
+                                        right?.line.kind === "add" ? "var(--diff-add-bg)" : undefined,
+                                      color: !right
+                                        ? "var(--text-muted)"
+                                        : right.line.kind === "meta"
                                         ? "var(--text-muted)"
                                         : syntaxLang()
                                         ? "var(--text-primary)"
-                                        : line.kind === "add"
+                                        : right.line.kind === "add"
                                         ? "var(--diff-add-text)"
                                         : "var(--text-primary)",
-                                    opacity: line.kind === "del" ? 0.25 : 1,
-                                  }}
-                                >
-                                  <span class="w-8 shrink-0 text-right opacity-50 select-none">
-                                    {line.newNo ?? ""}
-                                  </span>
-                                  <span>
-                                    <Show when={line.kind !== "del"}>
-                                      <HighlightedLine
-                                        tokens={highlightedHunks()[hIdx()]?.[lIdx()]}
-                                        fallback={line.content}
-                                      />
-                                    </Show>
-                                  </span>
-                                </div>
-                              </>
-                            )}
+                                      opacity: !right ? 0.25 : 1,
+                                    }}
+                                  >
+                                    <span class="w-8 shrink-0 text-right opacity-50 select-none">
+                                      {right?.line.newNo ?? ""}
+                                    </span>
+                                    <span>
+                                      <Show when={right}>
+                                        {(item) => (
+                                          <HighlightedLine
+                                            tokens={highlightedHunks()[hIdx()]?.[item().lineIdx]}
+                                            fallback={item().line.content}
+                                            inlineDiff={wordDiffHunks()[hIdx()]?.[item().lineIdx]}
+                                          />
+                                        )}
+                                      </Show>
+                                    </span>
+                                  </div>
+                                </>
+                              );
+                            }}
                           </For>
                         </div>
                       </Show>

@@ -95,6 +95,8 @@ pub struct Preferences {
     pub font_size: u16,
     #[serde(default)]
     pub ignore_whitespace: bool,
+    #[serde(default = "default_word_diff")]
+    pub word_diff: bool,
     #[serde(default = "default_git_fetch_prune")]
     pub fetch_prune: bool,
     #[serde(default)]
@@ -121,6 +123,9 @@ fn default_font_size() -> u16 {
 fn default_git_fetch_prune() -> bool {
     true
 }
+fn default_word_diff() -> bool {
+    true
+}
 fn default_bg_opacity() -> u8 {
     100
 }
@@ -134,6 +139,7 @@ impl Default for Preferences {
             diff_mode: default_diff_mode(),
             font_size: default_font_size(),
             ignore_whitespace: false,
+            word_diff: default_word_diff(),
             fetch_prune: true,
             custom_git_path: None,
             background_kind: BackgroundKind::Default,
