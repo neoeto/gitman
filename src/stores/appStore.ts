@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { batch, createSignal } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
 import { ipc } from "@/lib/ipc";
 import { tr, type I18nKey } from "@/lib/i18n";
@@ -424,12 +424,32 @@ export async function initApp() {
   }
 }
 
+function resetRepoScopedState() {
+  const scope = historyScope();
+  if (scope !== "all" && scope !== "head") {
+    setHistoryScope("all");
+  }
+  setHistorySearch("");
+  setHistoryAuthor("");
+  setHistoryFileFilter("");
+  setHistoryRows([]);
+  setHistoryHasMore(false);
+  setReflogEntries([]);
+  setActiveConflictFile(null);
+  setRebaseModalOnto(null);
+  setBlameTarget(null);
+  setFileHistoryTarget(null);
+  setStashPreviewTarget(null);
+  setRemotesModal(null);
+}
+
 export async function openPathAsTab(path: string, isWorktree = false) {
   try {
     const entry = await ipc.openRepository(path);
     const cfg = await ipc.getWorkspaceConfig();
     setRepos(cfg.repos);
 
+    const prevActive = activeTabId();
     const existing = tabs().find((tab) => tab.path === entry.path);
     let nextTabs = tabs();
     let nextActive: string;
@@ -446,8 +466,13 @@ export async function openPathAsTab(path: string, isWorktree = false) {
       nextTabs = [...tabs(), newTab];
       nextActive = newTab.id;
     }
-    setTabs(nextTabs);
-    setActiveTabId(nextActive);
+    batch(() => {
+      setTabs(nextTabs);
+      if (nextActive !== prevActive) {
+        resetRepoScopedState();
+      }
+      setActiveTabId(nextActive);
+    });
     await ipc.saveTabs(nextTabs, nextActive);
     await ipc.watchRepo(entry.path);
     await refreshAllActiveRepo();
@@ -460,24 +485,37 @@ export async function switchTab(tabId: string) {
   if (tabId === activeTabId()) return;
   const target = tabs().find((x) => x.id === tabId);
   if (!target) return;
-  setActiveTabId(tabId);
+  batch(() => {
+    resetRepoScopedState();
+    setActiveTabId(tabId);
+  });
   await ipc.saveTabs(tabs(), tabId);
   void ipc.watchRepo(target.path).catch(() => {});
   await refreshAllActiveRepo();
 }
 
 export async function closeTab(tabId: string) {
+  const prevId = activeTabId();
   const remaining = tabs().filter((x) => x.id !== tabId);
-  setTabs(remaining);
-  let nextId = activeTabId();
+  let nextId = prevId;
   if (nextId === tabId) {
     nextId = remaining[0]?.id ?? null;
-    setActiveTabId(nextId);
   }
+  batch(() => {
+    setTabs(remaining);
+    if (nextId !== prevId) {
+      resetRepoScopedState();
+      setActiveTabId(nextId);
+    }
+  });
   await ipc.saveTabs(remaining, nextId);
-  if (nextId) {
+  if (nextId && nextId !== prevId) {
+    const nextTab = remaining.find((x) => x.id === nextId);
+    if (nextTab) {
+      void ipc.watchRepo(nextTab.path).catch(() => {});
+    }
     await refreshAllActiveRepo();
-  } else {
+  } else if (!nextId) {
     setRepoStatus(null);
     setRefs([]);
     setRemotes([]);
@@ -493,12 +531,15 @@ export async function refreshStatusAndOp(path?: string) {
   if (!p) return;
   try {
     const [st, op] = await Promise.all([ipc.getStatus(p), ipc.getOperationState(p)]);
+    if (activeRepoPath() !== p) return;
     setRepoStatus(st);
     setOpState(op);
     if (op.kind === "bisect") {
       void ipc
         .getBisectState(p)
-        .then((bs) => setBisectState(bs))
+        .then((bs) => {
+          if (activeRepoPath() === p) setBisectState(bs);
+        })
         .catch(() => {});
     } else if (bisectState().active) {
       setBisectState({
@@ -520,7 +561,9 @@ export async function refreshStatusAndOp(path?: string) {
       setActiveConflictFile(st.conflicted[0].path);
     }
   } catch (err) {
-    handleError(err);
+    if (activeRepoPath() === p) {
+      handleError(err);
+    }
   }
 }
 
@@ -533,11 +576,14 @@ export async function refreshRefsAndStashes(path?: string) {
       ipc.listRemotes(p),
       ipc.listStashes(p),
     ]);
+    if (activeRepoPath() !== p) return;
     setRefs(r);
     setRemotes(rem);
     setStashes(st);
   } catch (err) {
-    handleError(err);
+    if (activeRepoPath() === p) {
+      handleError(err);
+    }
   }
 }
 
@@ -546,9 +592,12 @@ export async function refreshWorktrees(path?: string) {
   if (!p) return;
   try {
     const wts = await ipc.listWorktrees(p);
+    if (activeRepoPath() !== p) return;
     setWorktrees(wts);
   } catch (err) {
-    handleError(err);
+    if (activeRepoPath() === p) {
+      handleError(err);
+    }
   }
 }
 
@@ -557,9 +606,12 @@ export async function refreshSubmodules(path?: string) {
   if (!p) return;
   try {
     const list = await ipc.listSubmodules(p);
+    if (activeRepoPath() !== p) return;
     setSubmodules(list);
   } catch (err) {
-    handleError(err);
+    if (activeRepoPath() === p) {
+      handleError(err);
+    }
   }
 }
 
@@ -581,7 +633,7 @@ export async function loadHistory(reset = true) {
       author: historyAuthor() || null,
       filePath: historyFileFilter() || null,
     });
-    if (seq !== historyLoadSeq) return;
+    if (seq !== historyLoadSeq || activeRepoPath() !== p) return;
     if (reset) {
       setHistoryRows(page.rows);
     } else {
@@ -589,7 +641,7 @@ export async function loadHistory(reset = true) {
     }
     setHistoryHasMore(page.hasMore);
   } catch (err) {
-    if (seq === historyLoadSeq) {
+    if (seq === historyLoadSeq && activeRepoPath() === p) {
       handleError(err);
     }
   } finally {
@@ -604,9 +656,12 @@ export async function loadReflog() {
   if (!p) return;
   try {
     const list = await ipc.getReflog(p, null, 200);
+    if (activeRepoPath() !== p) return;
     setReflogEntries(list);
   } catch (err) {
-    handleError(err);
+    if (activeRepoPath() === p) {
+      handleError(err);
+    }
   }
 }
 
