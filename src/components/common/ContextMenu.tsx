@@ -7,6 +7,10 @@ export type ContextMenuEntry =
       kind: "item";
       label: string;
       icon?: JSX.Element;
+      badge?: string;
+      badgeColor?: string;
+      badgeBg?: string;
+      shortcut?: string;
       accent?: boolean;
       danger?: boolean;
       disabled?: boolean;
@@ -158,7 +162,23 @@ export function ContextMenu(props: ContextMenuProps) {
                   <Show when={entry.icon}>
                     <span class="shrink-0 flex items-center">{entry.icon}</span>
                   </Show>
-                  <span class="truncate">{entry.label}</span>
+                  <span class="truncate flex-1">{entry.label}</span>
+                  <Show when={entry.badge}>
+                    <span
+                      class="shrink-0 rounded-full px-1.5 py-[0.5px] font-mono text-[10px] font-semibold"
+                      style={{
+                        background: entry.badgeBg ?? "var(--accent-soft)",
+                        color: entry.badgeColor ?? "var(--accent)",
+                      }}
+                    >
+                      {entry.badge}
+                    </span>
+                  </Show>
+                  <Show when={entry.shortcut}>
+                    <span class="shrink-0 font-mono text-[10px] text-[var(--text-muted)] opacity-75">
+                      {entry.shortcut}
+                    </span>
+                  </Show>
                 </button>
               )
             }

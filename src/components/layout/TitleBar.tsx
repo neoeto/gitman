@@ -1,35 +1,33 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import {
-  ArrowDown,
   ArrowUp,
   CloudDownload,
   Command,
   FolderGit2,
+  FolderOpen,
   FolderPlus,
   GitBranch,
   Layers,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  RefreshCw,
   Settings,
   X,
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
+import type { TabEntry } from "@/lib/types";
 import {
   activeRepoPath,
   activeTabId,
   attachSheen,
   busyTask,
   closeTab,
+  handleError,
   openPathAsTab,
-  prefs,
-  refreshAllActiveRepo,
-  remotes,
+  pushActiveRepo,
   repoStatus,
-  runRemoteWithAuth,
   setCloneModalOpen,
   setPaletteOpen,
   setSettingsOpen,
@@ -39,10 +37,21 @@ import {
   t,
   tabs,
 } from "@/stores/appStore";
+import {
+  ContextMenu,
+  type ContextMenuEntry,
+  type ContextMenuHeader,
+  preventContextMenuSelection,
+} from "@/components/common/ContextMenu";
+import {
+  buildRepoSyncMenuItems,
+  SYNC_SHORTCUTS,
+} from "@/components/common/repoContextItems";
 
 export function TitleBar() {
   const [addMenuOpen, setAddMenuOpen] = createSignal(false);
   const [addMenuPos, setAddMenuPos] = createSignal({ top: 44, left: 80 });
+  const [tabMenu, setTabMenu] = createSignal<{ tab: TabEntry; x: number; y: number } | null>(null);
   let addBtnRef: HTMLButtonElement | undefined;
   let addMenuRef: HTMLDivElement | undefined;
 
@@ -107,37 +116,41 @@ export function TitleBar() {
     });
   });
 
-  const primaryRemoteHint = () =>
-    remotes().find((r) => r.name === "origin")?.fetchUrl ?? remotes()[0]?.fetchUrl;
-
-  const handleFetch = async () => {
-    const p = activeRepoPath();
-    if (!p) return;
-    await runRemoteWithAuth(t("fetch"), primaryRemoteHint(), (jobId, push, auth) =>
-      ipc.fetchRemote(jobId, p, null, prefs().fetchPrune, push, auth)
-    );
+  const tabMenuHeader = (): ContextMenuHeader | undefined => {
+    const m = tabMenu();
+    if (!m) return undefined;
+    return {
+      badge: m.tab.isWorktree ? "WORKTREE" : "REPO",
+      badgeColor: m.tab.isWorktree ? "var(--purple)" : "var(--accent)",
+      title: m.tab.label,
+    };
   };
 
-  const handlePull = async () => {
-    const p = activeRepoPath();
-    if (!p) return;
-    await runRemoteWithAuth(t("pull"), primaryRemoteHint(), (jobId, push, auth) =>
-      ipc.pullBranch(jobId, p, "ff-only", push, auth).catch((err) => {
-        if (err && typeof err === "object" && "auth_kind" in err && err.auth_kind) {
-          throw err;
-        }
-        return ipc.pullBranch(jobId, p, "merge", push, auth);
-      })
-    );
-  };
-
-  const handlePush = async () => {
-    const p = activeRepoPath();
-    if (!p) return;
-    const st = repoStatus();
-    await runRemoteWithAuth(t("push"), primaryRemoteHint(), (jobId, push, auth) =>
-      ipc.pushBranch(jobId, p, null, null, false, !st?.upstream, false, push, auth)
-    );
+  const buildTabMenuItems = (): ContextMenuEntry[] => {
+    const m = tabMenu();
+    if (!m) return [];
+    const tab = m.tab;
+    const isActive = tab.id === activeTabId();
+    return [
+      ...buildRepoSyncMenuItems({
+        isActiveRepo: isActive,
+        beforeAction: isActive ? undefined : () => switchTab(tab.id),
+        showShortcuts: isActive,
+      }),
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: t("revealInFinder"),
+        icon: <FolderOpen size={13} class="opacity-80" />,
+        onSelect: () => void ipc.revealInFileManager(tab.path, null).catch(handleError),
+      },
+      {
+        kind: "item",
+        label: t("closeTab"),
+        icon: <X size={13} class="opacity-80" />,
+        onSelect: () => void closeTab(tab.id),
+      },
+    ];
   };
 
   return (
@@ -157,32 +170,45 @@ export function TitleBar() {
           {sidebarCollapsed() ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
         </button>
         <For each={tabs()}>
-          {(tab) => (
-            <div
-              class={`glass-pill-tab shrink-0 max-w-[190px] text-[12px] ${
-                tab.id === activeTabId() ? "active" : ""
-              }`}
-              onClick={() => void switchTab(tab.id)}
-              title={tab.path}
-            >
-              <Show
-                when={tab.isWorktree}
-                fallback={<GitBranch size={12} class="opacity-70 shrink-0" />}
-              >
-                <Layers size={12} style={{ color: "var(--purple)" }} class="shrink-0" />
-              </Show>
-              <span class="truncate">{tab.label}</span>
-              <button
-                class="ml-0.5 rounded-full p-0.5 opacity-50 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void closeTab(tab.id);
+          {(tab) => {
+            const isMenuTarget = () => tabMenu()?.tab.id === tab.id;
+            return (
+              <div
+                class={`glass-pill-tab shrink-0 max-w-[190px] text-[12px] select-none ${
+                  tab.id === activeTabId() ? "active" : ""
+                }`}
+                style={{
+                  "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
                 }}
+                onMouseDown={preventContextMenuSelection}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  window.getSelection()?.removeAllRanges();
+                  setTabMenu({ tab, x: e.clientX, y: e.clientY });
+                }}
+                onClick={() => void switchTab(tab.id)}
+                title={tab.path}
               >
-                <X size={11} />
-              </button>
-            </div>
-          )}
+                <Show
+                  when={tab.isWorktree}
+                  fallback={<GitBranch size={12} class="opacity-70 shrink-0" />}
+                >
+                  <Layers size={12} style={{ color: "var(--purple)" }} class="shrink-0" />
+                </Show>
+                <span class="truncate">{tab.label}</span>
+                <button
+                  class="ml-0.5 rounded-full p-0.5 opacity-50 hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void closeTab(tab.id);
+                  }}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            );
+          }}
         </For>
         <button
           ref={addBtnRef}
@@ -259,37 +285,9 @@ export function TitleBar() {
           <button
             class="glass-btn !py-1 !px-2.5 text-[12px]"
             disabled={!!busyTask()}
-            onClick={() => void handleFetch()}
+            onClick={() => void pushActiveRepo()}
             ref={attachSheen}
-            title={t("fetch")}
-          >
-            <RefreshCw size={12} class={busyTask() ? "animate-spin" : ""} />
-            <span class="hidden sm:inline">{t("fetch")}</span>
-          </button>
-
-          <button
-            class="glass-btn !py-1 !px-2.5 text-[12px]"
-            disabled={!!busyTask()}
-            onClick={() => void handlePull()}
-            ref={attachSheen}
-          >
-            <ArrowDown size={12} />
-            <span class="hidden sm:inline">{t("pull")}</span>
-            <Show when={(repoStatus()?.behind ?? 0) > 0}>
-              <span
-                class="rounded-full px-1.5 text-[10px] font-semibold"
-                style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
-              >
-                {repoStatus()?.behind}
-              </span>
-            </Show>
-          </button>
-
-          <button
-            class="glass-btn !py-1 !px-2.5 text-[12px]"
-            disabled={!!busyTask()}
-            onClick={() => void handlePush()}
-            ref={attachSheen}
+            title={`${t("push")} (${SYNC_SHORTCUTS.push})`}
           >
             <ArrowUp size={12} />
             <span class="hidden sm:inline">{t("push")}</span>
@@ -301,15 +299,6 @@ export function TitleBar() {
                 {repoStatus()?.ahead}
               </span>
             </Show>
-          </button>
-
-          <button
-            class="glass-btn !p-1.5"
-            title={t("refresh")}
-            onClick={() => void refreshAllActiveRepo()}
-            ref={attachSheen}
-          >
-            <RefreshCw size={12} />
           </button>
         </Show>
 
@@ -351,6 +340,15 @@ export function TitleBar() {
           <Settings size={13} />
         </button>
       </div>
+
+      <ContextMenu
+        open={tabMenu() !== null}
+        x={tabMenu()?.x ?? 0}
+        y={tabMenu()?.y ?? 0}
+        header={tabMenuHeader()}
+        items={buildTabMenuItems()}
+        onClose={() => setTabMenu(null)}
+      />
     </header>
   );
 }

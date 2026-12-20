@@ -1,11 +1,15 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { Command, FolderGit2, Layers, Settings, Sparkles } from "lucide-solid";
+import { Command, FolderGit2, Layers, RefreshCw, Settings, Sparkles } from "lucide-solid";
 import {
   activeRepoPath,
+  fetchActiveRepo,
   notify,
   openCommitCompare,
   openPathAsTab,
   paletteOpen,
+  pullActiveRepo,
+  pushActiveRepo,
+  refreshAllActiveRepo,
   repos,
   setActiveView,
   setAddWtModalOpen,
@@ -17,11 +21,13 @@ import {
   updatePrefs,
 } from "@/stores/appStore";
 import { resetAllLayout } from "@/stores/layoutStore";
+import { SYNC_SHORTCUTS } from "@/components/common/repoContextItems";
 
 interface PaletteAction {
   id: string;
   label: string;
   group: string;
+  shortcut?: string;
   run: () => void;
 }
 
@@ -39,6 +45,34 @@ export function CommandPalette() {
       { id: "a-wt", label: "Worktree: Create New Worktree", group: "Action", run: () => setAddWtModalOpen(true) },
       ...(activeRepoPath()
         ? [
+            {
+              id: "a-pull",
+              label: `Git: ${t("pull")}`,
+              group: "Sync",
+              shortcut: SYNC_SHORTCUTS.pull,
+              run: () => void pullActiveRepo(),
+            },
+            {
+              id: "a-fetch",
+              label: `Git: ${t("fetch")}`,
+              group: "Sync",
+              shortcut: SYNC_SHORTCUTS.fetch,
+              run: () => void fetchActiveRepo(),
+            },
+            {
+              id: "a-push",
+              label: `Git: ${t("push")}`,
+              group: "Sync",
+              shortcut: SYNC_SHORTCUTS.push,
+              run: () => void pushActiveRepo(),
+            },
+            {
+              id: "a-refresh",
+              label: `Git: ${t("refresh")}`,
+              group: "Sync",
+              shortcut: SYNC_SHORTCUTS.refresh,
+              run: () => void refreshAllActiveRepo(),
+            },
             {
               id: "a-compare-commits",
               label: `History: ${t("compareCommits")}`,
@@ -126,6 +160,9 @@ export function CommandPalette() {
                   <Show when={act.group === "Appearance"}>
                     <Sparkles size={13} style={{ color: "var(--accent)" }} />
                   </Show>
+                  <Show when={act.group === "Sync"}>
+                    <RefreshCw size={13} style={{ color: "var(--accent)" }} />
+                  </Show>
                   <Show when={act.group === "Action"}>
                     <Layers size={13} style={{ color: "var(--purple)" }} />
                   </Show>
@@ -133,6 +170,9 @@ export function CommandPalette() {
                     <Settings size={13} class="opacity-65" />
                   </Show>
                   <span class="truncate flex-1">{act.label}</span>
+                  <Show when={act.shortcut}>
+                    <span class="font-mono text-[10.5px] opacity-60">{act.shortcut}</span>
+                  </Show>
                   <span class="text-[10.5px] opacity-50">{act.group}</span>
                 </button>
               )}

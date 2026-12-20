@@ -290,6 +290,26 @@ export async function initApp() {
 
     // Keyboard shortcuts
     window.addEventListener("keydown", (e) => {
+      const hasOpenModal =
+        paletteOpen() ||
+        settingsOpen() ||
+        cloneModalOpen() ||
+        addWtModalOpen() ||
+        addSubmoduleModalOpen() ||
+        remotesModal() !== null ||
+        rebaseModalOnto() !== null ||
+        blameTarget() !== null ||
+        fileHistoryTarget() !== null ||
+        stashPreviewTarget() !== null;
+      const targetEl = e.target as HTMLElement | null;
+      const isEditableTarget =
+        !!targetEl &&
+        (targetEl.tagName === "INPUT" ||
+          targetEl.tagName === "TEXTAREA" ||
+          targetEl.tagName === "SELECT" ||
+          targetEl.isContentEditable ||
+          !!targetEl.closest(".cm-editor"));
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
@@ -302,18 +322,51 @@ export async function initApp() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
         toggleGitConsole();
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "r" &&
+        activeRepoPath() &&
+        !hasOpenModal &&
+        !isEditableTarget
+      ) {
+        e.preventDefault();
+        void refreshAllActiveRepo();
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "f" &&
+        activeRepoPath() &&
+        !hasOpenModal &&
+        !isEditableTarget
+      ) {
+        e.preventDefault();
+        void fetchActiveRepo();
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "l" &&
+        activeRepoPath() &&
+        !hasOpenModal &&
+        !isEditableTarget
+      ) {
+        e.preventDefault();
+        void pullActiveRepo();
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "p" &&
+        activeRepoPath() &&
+        !hasOpenModal &&
+        !isEditableTarget
+      ) {
+        e.preventDefault();
+        void pushActiveRepo();
       } else if (e.key === "Escape") {
-        const hadModal =
-          paletteOpen() ||
-          settingsOpen() ||
-          cloneModalOpen() ||
-          addWtModalOpen() ||
-          addSubmoduleModalOpen() ||
-          remotesModal() !== null ||
-          rebaseModalOnto() !== null ||
-          blameTarget() !== null ||
-          fileHistoryTarget() !== null ||
-          stashPreviewTarget() !== null;
         setPaletteOpen(false);
         setSettingsOpen(false);
         setCloneModalOpen(false);
@@ -324,7 +377,7 @@ export async function initApp() {
         setBlameTarget(null);
         setFileHistoryTarget(null);
         setStashPreviewTarget(null);
-        if (!hadModal && conflictMaximized()) {
+        if (!hasOpenModal && conflictMaximized()) {
           setConflictMaximized(false);
         }
       }
@@ -661,4 +714,44 @@ export async function runRemoteWithAuth(
       return;
     }
   }
+}
+
+function getRemoteHint(remoteName?: string | null): string | undefined {
+  const list = remotes();
+  if (remoteName) {
+    const matched = list.find((r) => r.name === remoteName);
+    if (matched) return matched.fetchUrl || matched.pushUrl || undefined;
+  }
+  return list.find((r) => r.name === "origin")?.fetchUrl ?? list[0]?.fetchUrl;
+}
+
+export async function fetchActiveRepo(remoteName: string | null = null) {
+  const p = activeRepoPath();
+  if (!p || busyTask()) return;
+  const label = remoteName ? `${t("fetch")} ${remoteName}` : t("fetch");
+  await runRemoteWithAuth(label, getRemoteHint(remoteName), (jobId, push, auth) =>
+    ipc.fetchRemote(jobId, p, remoteName, prefs().fetchPrune, push, auth)
+  );
+}
+
+export async function pullActiveRepo() {
+  const p = activeRepoPath();
+  if (!p || busyTask()) return;
+  await runRemoteWithAuth(t("pull"), getRemoteHint(), (jobId, push, auth) =>
+    ipc.pullBranch(jobId, p, "ff-only", push, auth).catch((err) => {
+      if (err && typeof err === "object" && "auth_kind" in err && err.auth_kind) {
+        throw err;
+      }
+      return ipc.pullBranch(jobId, p, "merge", push, auth);
+    })
+  );
+}
+
+export async function pushActiveRepo() {
+  const p = activeRepoPath();
+  if (!p || busyTask()) return;
+  const st = repoStatus();
+  await runRemoteWithAuth(t("push"), getRemoteHint(), (jobId, push, auth) =>
+    ipc.pushBranch(jobId, p, null, null, false, !st?.upstream, false, push, auth)
+  );
 }

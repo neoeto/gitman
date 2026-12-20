@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Cloud,
+  CloudDownload,
   Copy,
   Download,
   ExternalLink,
@@ -33,10 +34,11 @@ import {
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
-import type { RefItem, RepoEntry, StashItem, SubmoduleInfo } from "@/lib/types";
+import type { RefItem, RemoteInfo, RepoEntry, StashItem, SubmoduleInfo } from "@/lib/types";
 import {
   activeRepoPath,
   busyTask,
+  fetchActiveRepo,
   handleError,
   notify,
   openCommitCompare,
@@ -68,6 +70,7 @@ import {
   type ContextMenuHeader,
   preventContextMenuSelection,
 } from "@/components/common/ContextMenu";
+import { buildRepoSyncMenuItems } from "@/components/common/repoContextItems";
 import { confirmDialog, promptDialog } from "@/stores/dialogStore";
 
 export function Sidebar() {
@@ -96,7 +99,8 @@ export function Sidebar() {
     | { kind: "repo"; repo: RepoEntry; x: number; y: number }
     | { kind: "ref"; refItem: RefItem; x: number; y: number }
     | { kind: "stash"; stash: StashItem; x: number; y: number }
-    | { kind: "submodule"; sub: SubmoduleInfo; x: number; y: number };
+    | { kind: "submodule"; sub: SubmoduleInfo; x: number; y: number }
+    | { kind: "remote"; remote: RemoteInfo; x: number; y: number };
 
   const [sidebarMenu, setSidebarMenu] = createSignal<SidebarMenuState | null>(null);
 
@@ -333,6 +337,9 @@ export function Sidebar() {
           : "var(--accent)";
       return { badge: "SUBMODULE", badgeColor, title: m.sub.path };
     }
+    if (m.kind === "remote") {
+      return { badge: "REMOTE", badgeColor: "var(--purple)", title: m.remote.name };
+    }
     const r = m.refItem;
     return {
       badge: r.kind === "tag" ? "TAG" : r.kind === "remote" ? "REMOTE" : r.isHead ? "HEAD" : "BRANCH",
@@ -348,12 +355,18 @@ export function Sidebar() {
 
     if (m.kind === "repo") {
       const repo = m.repo;
+      const isCurrent = activeRepoPath() === repo.path;
       return [
+        ...buildRepoSyncMenuItems({
+          isActiveRepo: isCurrent,
+          beforeAction: isCurrent ? undefined : () => openPathAsTab(repo.path),
+          showShortcuts: isCurrent,
+        }),
+        { kind: "separator" },
         {
           kind: "item",
           label: t("revealInFinder"),
-          icon: <FolderOpen size={13} style={{ color: "var(--accent)" }} />,
-          accent: true,
+          icon: <FolderOpen size={13} class="opacity-80" />,
           onSelect: () => void ipc.revealInFileManager(repo.path, null).catch(handleError),
         },
         {
@@ -369,6 +382,35 @@ export function Sidebar() {
     }
 
     if (!p) return [];
+
+    if (m.kind === "remote") {
+      const rem = m.remote;
+      return [
+        {
+          kind: "item",
+          label: t("fetchRemote"),
+          icon: <CloudDownload size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          disabled: !!busyTask(),
+          onSelect: () => void fetchActiveRepo(rem.name),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("editRemote"),
+          icon: <Pencil size={13} class="opacity-75" />,
+          onSelect: () => setRemotesModal({ mode: "edit", remoteName: rem.name }),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("deleteRemote"),
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => setRemotesModal({ mode: "delete", remoteName: rem.name }),
+        },
+      ];
+    }
 
     if (m.kind === "stash") {
       const st = m.stash;
@@ -572,7 +614,11 @@ export function Sidebar() {
     }
 
     if (r.kind === "remote") {
-      return [
+      const matchedRemote =
+        [...remotes()]
+          .sort((a, b) => b.name.length - a.name.length)
+          .find((rem) => r.name.startsWith(`${rem.name}/`))?.name ?? null;
+      const items: ContextMenuEntry[] = [
         {
           kind: "item",
           label: t("checkoutAndTrack"),
@@ -580,6 +626,17 @@ export function Sidebar() {
           accent: true,
           onSelect: () => void handleCheckout(r),
         },
+        ...(matchedRemote
+          ? [
+              {
+                kind: "item" as const,
+                label: `${t("fetchRemote")} (${matchedRemote})`,
+                icon: <CloudDownload size={13} class="opacity-75" />,
+                disabled: !!busyTask(),
+                onSelect: () => void fetchActiveRepo(matchedRemote),
+              },
+            ]
+          : []),
         {
           kind: "item",
           label: t("mergeIntoCurrent"),
@@ -617,11 +674,14 @@ export function Sidebar() {
           onSelect: () => void handleDeleteBranch(r, false),
         },
       ];
+      return items;
     }
 
     // Local branch
     const items: ContextMenuEntry[] = [];
-    if (!r.isHead) {
+    if (r.isHead) {
+      items.push(...buildRepoSyncMenuItems({ isActiveRepo: true }), { kind: "separator" });
+    } else {
       items.push(
         {
           kind: "item",
@@ -653,7 +713,7 @@ export function Sidebar() {
     }
 
     const defaultRemote = remotes().find((x) => x.name === "origin")?.name ?? remotes()[0]?.name ?? null;
-    if (defaultRemote) {
+    if (!r.isHead && defaultRemote) {
       items.push({
         kind: "item",
         label: t("pushBranch"),
@@ -1512,9 +1572,21 @@ export function Sidebar() {
                   }
                 >
                   <For each={remotes()}>
-                    {(rem) => (
+                    {(rem) => {
+                      const isMenuTarget = () =>
+                        sidebarMenu()?.kind === "remote" &&
+                        (sidebarMenu() as Extract<SidebarMenuState, { kind: "remote" }>).remote.name === rem.name;
+                      return (
                       <div
-                        class="group flex items-start gap-1.5 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                        class="group flex items-start gap-1.5 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
+                        style={{
+                          background: isMenuTarget() ? "var(--glass-pill-hover)" : undefined,
+                          "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
+                        }}
+                        onMouseDown={preventContextMenuSelection}
+                        onContextMenu={(e) =>
+                          openSidebarContextMenu({ kind: "remote", remote: rem, x: e.clientX, y: e.clientY }, e)
+                        }
                         onClick={() => setRemotesModal({ mode: "manage" })}
                         title={`${rem.name}\nFetch: ${rem.fetchUrl}${
                           rem.pushUrl && rem.pushUrl !== rem.fetchUrl
@@ -1536,11 +1608,7 @@ export function Sidebar() {
                             disabled={!!busyTask()}
                             onClick={(e) => {
                               e.stopPropagation();
-                              const p = activeRepoPath();
-                              if (!p) return;
-                              void runRemoteWithAuth(`${t("fetch")} ${rem.name}`, rem.fetchUrl, (jobId, push, auth) =>
-                                ipc.fetchRemote(jobId, p, rem.name, prefs().fetchPrune, push, auth)
-                              );
+                              void fetchActiveRepo(rem.name);
                             }}
                           >
                             <RefreshCw size={11} />
@@ -1567,7 +1635,8 @@ export function Sidebar() {
                           </button>
                         </div>
                       </div>
-                    )}
+                      );
+                    }}
                   </For>
                 </Show>
               </div>
