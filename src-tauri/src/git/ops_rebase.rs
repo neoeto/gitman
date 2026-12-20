@@ -14,6 +14,8 @@ pub struct RebaseStep {
     pub short_oid: String,
     pub summary: String,
     #[serde(default)]
+    pub full_message: Option<String>,
+    #[serde(default)]
     pub new_message: Option<String>,
 }
 
@@ -42,8 +44,15 @@ pub fn apply_editor_msg_cli() {
     let Some(msg_path) = std::env::args().nth(2) else {
         std::process::exit(1);
     };
+    if let Ok(queue_path) = std::env::var("GITMAN_EDITOR_QUEUE") {
+        if let Some(content) = consume_next_editor_message(Path::new(&queue_path)) {
+            let normalized = format!("{}\n", content.replace("\r\n", "\n").trim_end_matches('\n'));
+            let _ = std::fs::write(&msg_path, normalized);
+        }
+        return;
+    }
+    // Legacy single-message fallback
     let Ok(custom_msg_path) = std::env::var("GITMAN_EDITOR_MSG") else {
-        // Keep existing message unchanged
         return;
     };
     let Ok(content) = std::fs::read_to_string(&custom_msg_path) else {
@@ -52,6 +61,66 @@ pub fn apply_editor_msg_cli() {
     if !content.trim().is_empty() {
         let _ = std::fs::write(&msg_path, content);
     }
+}
+
+/// Build the ordered queue of messages corresponding to each `GIT_EDITOR` invocation
+/// Git will perform during `git rebase -i` for the given steps.
+pub fn build_editor_message_queue(steps: &[RebaseStep]) -> Vec<Option<String>> {
+    let kept: Vec<&RebaseStep> = steps.iter().filter(|s| s.action != "drop").collect();
+    let mut queue: Vec<Option<String>> = Vec::new();
+    let mut i = 0usize;
+
+    while i < kept.len() {
+        let base = kept[i];
+        if base.action == "reword" {
+            let msg = base
+                .new_message
+                .as_ref()
+                .map(|m| m.replace("\r\n", "\n"))
+                .filter(|m| !m.trim().is_empty());
+            queue.push(msg);
+        }
+
+        // Check if this base commit is followed by one or more squash/fixup commits
+        let mut j = i + 1;
+        let mut has_squash = false;
+        let mut squash_custom_msg: Option<String> = None;
+        while j < kept.len() && (kept[j].action == "squash" || kept[j].action == "fixup") {
+            if kept[j].action == "squash" {
+                has_squash = true;
+                if let Some(m) = kept[j]
+                    .new_message
+                    .as_ref()
+                    .map(|s| s.replace("\r\n", "\n"))
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    squash_custom_msg = Some(m);
+                }
+            }
+            j += 1;
+        }
+        if has_squash {
+            // Git opens GIT_EDITOR once at the end of a squash/fixup group containing >= 1 squash
+            queue.push(squash_custom_msg);
+        }
+
+        i = j;
+    }
+
+    queue
+}
+
+pub fn consume_next_editor_message(queue_path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(queue_path).ok()?;
+    let mut queue: Vec<Option<String>> = serde_json::from_str(&raw).ok()?;
+    if queue.is_empty() {
+        return None;
+    }
+    let next = queue.remove(0);
+    if let Ok(updated) = serde_json::to_string(&queue) {
+        let _ = std::fs::write(queue_path, updated);
+    }
+    next.filter(|m| !m.trim().is_empty())
 }
 
 pub async fn get_rebase_commits(
@@ -68,7 +137,7 @@ pub async fn get_rebase_commits(
                 "log".into(),
                 "--reverse".into(),
                 "-z".into(),
-                "--format=%H%x1f%h%x1f%s".into(),
+                "--format=%H%x1f%h%x1f%s%x1f%B".into(),
                 range,
             ],
         )
@@ -77,13 +146,19 @@ pub async fn get_rebase_commits(
     let mut steps = Vec::new();
     for rec in out.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let s = String::from_utf8_lossy(rec);
-        let f: Vec<&str> = s.trim_start_matches('\n').split('\x1f').collect();
+        let f: Vec<&str> = s.trim_start_matches('\n').splitn(4, '\x1f').collect();
         if f.len() >= 3 {
+            let full_message = f
+                .get(3)
+                .map(|b| b.replace("\r\n", "\n").trim_end_matches('\n').to_string())
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| f[2].to_string());
             steps.push(RebaseStep {
                 action: "pick".into(),
                 oid: f[0].to_string(),
                 short_oid: f[1].to_string(),
                 summary: f[2].to_string(),
+                full_message: Some(full_message),
                 new_message: None,
             });
         }
@@ -131,7 +206,15 @@ pub async fn execute_interactive_rebase(
 
     let tmp_dir = std::env::temp_dir().join("gitman-rebase");
     std::fs::create_dir_all(&tmp_dir)?;
-    let plan_file = tmp_dir.join(format!("plan-{}.txt", std::process::id()));
+    let unique_suffix = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let plan_file = tmp_dir.join(format!("plan-{unique_suffix}.txt"));
     std::fs::write(&plan_file, &todo_content)?;
 
     // Build shell-safe editor invocation without using bash
@@ -147,18 +230,15 @@ pub async fn execute_interactive_rebase(
         plan_file.to_string_lossy().to_string(),
     );
 
-    // Optional single custom message for reword
-    let msg_file = tmp_dir.join(format!("msg-{}.txt", std::process::id()));
-    if let Some(reword_msg) = steps
-        .iter()
-        .find(|s| s.action == "reword")
-        .and_then(|s| s.new_message.as_ref())
-        .filter(|m| !m.trim().is_empty())
-    {
-        std::fs::write(&msg_file, reword_msg)?;
+    // Ordered queue of custom commit messages supporting multiple reword & squash steps
+    let queue_file = tmp_dir.join(format!("queue-{unique_suffix}.json"));
+    let msg_queue = build_editor_message_queue(steps);
+    if !msg_queue.is_empty() {
+        let json = serde_json::to_string(&msg_queue)?;
+        std::fs::write(&queue_file, json)?;
         env.insert(
-            "GITMAN_EDITOR_MSG".into(),
-            msg_file.to_string_lossy().to_string(),
+            "GITMAN_EDITOR_QUEUE".into(),
+            queue_file.to_string_lossy().to_string(),
         );
     }
 
@@ -174,7 +254,7 @@ pub async fn execute_interactive_rebase(
         .await;
 
     let _ = std::fs::remove_file(&plan_file);
-    let _ = std::fs::remove_file(&msg_file);
+    let _ = std::fs::remove_file(&queue_file);
 
     let o = out?;
     let combined = format!("{}\n{}", o.stdout_str(), o.stderr).trim().to_string();
@@ -1343,33 +1423,81 @@ mod tests {
 
     #[test]
     fn validates_rebase_plan() {
-        let bad = vec![RebaseStep {
-            action: "squash".into(),
-            oid: "111".into(),
-            short_oid: "111".into(),
-            summary: "first".into(),
-            new_message: None,
-        }];
+        let mk = |action: &str, oid: &str, summary: &str, msg: Option<&str>| RebaseStep {
+            action: action.into(),
+            oid: oid.into(),
+            short_oid: oid.into(),
+            summary: summary.into(),
+            full_message: Some(summary.into()),
+            new_message: msg.map(str::to_string),
+        };
+
+        let bad = vec![mk("squash", "111", "first", None)];
         assert!(build_rebase_todo(&bad).is_err());
 
         let good = vec![
-            RebaseStep {
-                action: "pick".into(),
-                oid: "111".into(),
-                short_oid: "111".into(),
-                summary: "first".into(),
-                new_message: None,
-            },
-            RebaseStep {
-                action: "fixup".into(),
-                oid: "222".into(),
-                short_oid: "222".into(),
-                summary: "fix typo".into(),
-                new_message: None,
-            },
+            mk("pick", "111", "first", None),
+            mk("fixup", "222", "fix typo", None),
         ];
         let todo = build_rebase_todo(&good).unwrap();
         assert!(todo.starts_with("pick 111 first\nfixup 222 fix typo\n"));
+    }
+
+    #[test]
+    fn builds_and_consumes_multi_reword_editor_queue() {
+        let mk = |action: &str, oid: &str, summary: &str, msg: Option<&str>| RebaseStep {
+            action: action.into(),
+            oid: oid.into(),
+            short_oid: oid.into(),
+            summary: summary.into(),
+            full_message: Some(summary.into()),
+            new_message: msg.map(str::to_string),
+        };
+
+        let steps = vec![
+            mk("reword", "111", "c1", Some("first reword\n\nwith body")),
+            mk("drop", "222", "c2", None),
+            mk("reword", "333", "c3", Some("second reword")),
+            mk("squash", "444", "c4", Some("combined 3+4\n\nline2")),
+            mk("fixup", "555", "c5", None),
+            mk("pick", "666", "c6", None),
+            mk("squash", "777", "c7", None), // keep git default combined message
+        ];
+
+        let queue = build_editor_message_queue(&steps);
+        assert_eq!(
+            queue,
+            vec![
+                Some("first reword\n\nwith body".to_string()),
+                Some("second reword".to_string()),
+                Some("combined 3+4\n\nline2".to_string()),
+                None,
+            ]
+        );
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let qfile = std::env::temp_dir().join(format!("gitman-q-{nanos}.json"));
+        std::fs::write(&qfile, serde_json::to_string(&queue).unwrap()).unwrap();
+
+        assert_eq!(
+            consume_next_editor_message(&qfile),
+            Some("first reword\n\nwith body".to_string())
+        );
+        assert_eq!(
+            consume_next_editor_message(&qfile),
+            Some("second reword".to_string())
+        );
+        assert_eq!(
+            consume_next_editor_message(&qfile),
+            Some("combined 3+4\n\nline2".to_string())
+        );
+        assert_eq!(consume_next_editor_message(&qfile), None);
+        assert_eq!(consume_next_editor_message(&qfile), None);
+
+        let _ = std::fs::remove_file(&qfile);
     }
 
     #[test]

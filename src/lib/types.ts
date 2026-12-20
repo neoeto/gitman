@@ -304,6 +304,7 @@ export interface RebaseStep {
   oid: string;
   shortOid: string;
   summary: string;
+  fullMessage?: string | null;
   newMessage?: string | null;
 }
 
