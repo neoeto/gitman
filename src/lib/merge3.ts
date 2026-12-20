@@ -69,6 +69,20 @@ export interface MergeModel {
   conflictCount: number;
   /** Indices into `regions` for every `kind === "conflict"` region */
   conflictRegionIds: number[];
+  /** Whether Myers diff hit its edit-distance budget and coalesced into a coarse block */
+  diffTruncated: boolean;
+}
+
+export interface ConflictMarkerHit {
+  /** 1-based line number */
+  line: number;
+  kind: "ours" | "base" | "sep" | "theirs";
+  text: string;
+}
+
+export interface DiffLinesResult {
+  edits: LineEdit[];
+  truncated: boolean;
 }
 
 export interface SplitResult {
@@ -133,14 +147,14 @@ function linesEqual(
 }
 
 /**
- * Myers line-level diff algorithm returning minimal coalesced edit hunks.
- * Includes common prefix/suffix trimming and an edit-distance safety budget.
+ * Myers line-level diff algorithm returning minimal coalesced edit hunks plus
+ * whether the edit-distance safety budget was exceeded.
  */
-export function diffLines(
+export function diffLinesDetailed(
   aRaw: string[],
   bRaw: string[],
   ignoreWhitespace = false
-): LineEdit[] {
+): DiffLinesResult {
   const a = ignoreWhitespace ? aRaw.map((l) => normalizeLine(l, true)) : aRaw;
   const b = ignoreWhitespace ? bRaw.map((l) => normalizeLine(l, true)) : bRaw;
 
@@ -163,9 +177,12 @@ export function diffLines(
   const n = aMid.length;
   const m = bMid.length;
 
-  if (n === 0 && m === 0) return [];
+  if (n === 0 && m === 0) return { edits: [], truncated: false };
   if (n === 0 || m === 0) {
-    return [{ aStart: aStartOff, aEnd: aStartOff + n, bStart: bStartOff, bEnd: bStartOff + m }];
+    return {
+      edits: [{ aStart: aStartOff, aEnd: aStartOff + n, bStart: bStartOff, bEnd: bStartOff + m }],
+      truncated: false,
+    };
   }
 
   const maxTotal = n + m;
@@ -207,7 +224,10 @@ export function diffLines(
 
   if (!found) {
     // Fallback for massively diverged files so UI remains responsive
-    return [{ aStart: aStartOff, aEnd: aStartOff + n, bStart: bStartOff, bEnd: bStartOff + m }];
+    return {
+      edits: [{ aStart: aStartOff, aEnd: aStartOff + n, bStart: bStartOff, bEnd: bStartOff + m }],
+      truncated: true,
+    };
   }
 
   // Backtrack edit path into boolean match flags
@@ -266,7 +286,19 @@ export function diffLines(
       bEnd: bStartOff + bi,
     });
   }
-  return edits;
+  return { edits, truncated: false };
+}
+
+/**
+ * Myers line-level diff algorithm returning minimal coalesced edit hunks.
+ * Includes common prefix/suffix trimming and an edit-distance safety budget.
+ */
+export function diffLines(
+  aRaw: string[],
+  bRaw: string[],
+  ignoreWhitespace = false
+): LineEdit[] {
+  return diffLinesDetailed(aRaw, bRaw, ignoreWhitespace).edits;
 }
 
 function mapBaseEqualRange(
@@ -337,6 +369,7 @@ export function computeMergeModel(opts: ComputeMergeOptions): MergeModel {
   const regions: MergeRegion[] = [];
   const initialCenterLines: string[] = [];
   const conflictRegionIds: number[] = [];
+  let diffTruncated = false;
 
   const pushRegion = (
     kind: MergeRegionKind,
@@ -420,7 +453,9 @@ export function computeMergeModel(opts: ComputeMergeOptions): MergeModel {
 
   if (!opts.hasBase) {
     // 2-way fallback (e.g. AA add/add conflicts with no stage :1:)
-    const edits = diffLines(oursSplit.lines, theirsSplit.lines, ignoreWs);
+    const diffRes = diffLinesDetailed(oursSplit.lines, theirsSplit.lines, ignoreWs);
+    diffTruncated = diffRes.truncated;
+    const edits = diffRes.edits;
     let oPos = 0;
     let tPos = 0;
     for (const e of edits) {
@@ -450,8 +485,11 @@ export function computeMergeModel(opts: ComputeMergeOptions): MergeModel {
       );
     }
   } else {
-    const leftEdits = diffLines(baseSplit.lines, oursSplit.lines, ignoreWs);
-    const rightEdits = diffLines(baseSplit.lines, theirsSplit.lines, ignoreWs);
+    const leftRes = diffLinesDetailed(baseSplit.lines, oursSplit.lines, ignoreWs);
+    const rightRes = diffLinesDetailed(baseSplit.lines, theirsSplit.lines, ignoreWs);
+    diffTruncated = leftRes.truncated || rightRes.truncated;
+    const leftEdits = leftRes.edits;
+    const rightEdits = rightRes.edits;
 
     // Build sorted merged intervals over base lines
     interface TaggedInterval {
@@ -544,6 +582,7 @@ export function computeMergeModel(opts: ComputeMergeOptions): MergeModel {
     regions,
     conflictCount: conflictRegionIds.length,
     conflictRegionIds,
+    diffTruncated,
   };
 }
 
@@ -638,6 +677,49 @@ export function parseConflictBlocks(text: string): ConflictBlock[] {
     i++;
   }
   return blocks;
+}
+
+/**
+ * Scans any text (both 3-way Result and Raw mode) for remaining Git conflict marker
+ * lines, including orphaned `=======`, `|||||||`, or `>>>>>>>` markers left behind
+ * after partial manual deletion.
+ *
+ * Lines that already existed verbatim in `base`, `ours`, or `theirs` are excluded
+ * to avoid false positives (e.g. Markdown `=======` headings).
+ */
+export function findRemainingConflictMarkers(
+  text: string,
+  knownSides?: { base?: string; ours?: string; theirs?: string }
+): ConflictMarkerHit[] {
+  if (!text) return [];
+  const knownLines = new Set<string>();
+  if (knownSides) {
+    for (const side of [knownSides.base, knownSides.ours, knownSides.theirs]) {
+      if (!side) continue;
+      for (const l of splitLinesPreserve(side).lines) {
+        knownLines.add(l);
+      }
+    }
+  }
+
+  const { lines } = splitLinesPreserve(text);
+  const hits: ConflictMarkerHit[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (knownLines.has(line)) continue;
+
+    if (/^<{7,}(?:[ \t].*)?$/.test(line)) {
+      hits.push({ line: i + 1, kind: "ours", text: line });
+    } else if (/^\|{7,}(?:[ \t].*)?$/.test(line)) {
+      hits.push({ line: i + 1, kind: "base", text: line });
+    } else if (/^={7,}$/.test(line)) {
+      hits.push({ line: i + 1, kind: "sep", text: line });
+    } else if (/^>{7,}(?:[ \t].*)?$/.test(line)) {
+      hits.push({ line: i + 1, kind: "theirs", text: line });
+    }
+  }
+  return hits;
 }
 
 /**

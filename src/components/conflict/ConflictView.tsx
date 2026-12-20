@@ -52,6 +52,7 @@ import { createSlideState } from "@/lib/motion";
 import {
   computeMergeModel,
   computeRegionReplacement,
+  findRemainingConflictMarkers,
   hasWorkingDivergence,
   joinLinesPreserve,
   parseConflictBlocks,
@@ -60,6 +61,7 @@ import {
   type RegionAction,
 } from "@/lib/merge3";
 import type { ConflictContent } from "@/lib/types";
+import { confirmDialog } from "@/stores/dialogStore";
 import {
   activeConflictFile,
   activeRepoPath,
@@ -120,6 +122,7 @@ export function ConflictView() {
   const [fileListCollapsed, setFileListCollapsed] = createSignal(false);
   const [divergenceNotice, setDivergenceNotice] = createSignal(false);
   const [rawText, setRawText] = createSignal("");
+  const [centerText, setCenterText] = createSignal("");
   const [paneHeight, setPaneHeight] = createSignal(400);
   const [leftGutterItems, setLeftGutterItems] = createStore<GutterGeometryItem[]>([]);
   const [rightGutterItems, setRightGutterItems] = createStore<GutterGeometryItem[]>([]);
@@ -180,7 +183,22 @@ export function ConflictView() {
   };
 
   const conflictFiles = createMemo(() => repoStatus()?.conflicted ?? []);
-  const rawBlocks = createMemo(() => parseConflictBlocks(rawText()));
+  const remainingMarkers = createMemo(() => {
+    const c = content();
+    if (!c || c.isBinary) return [];
+    const text = viewMode() === "raw" ? rawText() : centerText();
+    return findRemainingConflictMarkers(text, {
+      base: c.hasBase ? c.base : undefined,
+      ours: c.hasOurs ? c.ours : undefined,
+      theirs: c.hasTheirs ? c.theirs : undefined,
+    });
+  });
+  const markerLinesPreview = createMemo(() => {
+    const hits = remainingMarkers();
+    if (hits.length === 0) return "";
+    const shown = hits.slice(0, 3).map((h) => h.line);
+    return hits.length > 3 ? `${shown.join(", ")}...` : shown.join(", ");
+  });
 
   const allChangeRegions = createMemo(() =>
     liveRegions().filter((r) => r.kind !== "equal")
@@ -788,6 +806,7 @@ export function ConflictView() {
     setActiveRegionId(firstTargetId);
     setLiveRegions(initCenter);
     setCenterLineCount(Math.max(1, m.initialCenterLines.length));
+    setCenterText(m.initialCenterLines.join("\n"));
     updateCurrentFileStats(c.path, initCenter);
 
     leftView = new EditorView({
@@ -823,6 +842,9 @@ export function ConflictView() {
             if (u.docChanged || prevRegs !== nextRegs) {
               setLiveRegions(nextRegs);
               setCenterLineCount(Math.max(1, u.state.doc.lines));
+              if (u.docChanged) {
+                setCenterText(u.state.doc.toString());
+              }
               syncSideRegionStatuses(nextRegs);
               updateCurrentFileStats(c.path, nextRegs);
               scheduleGeometryUpdate();
@@ -1007,6 +1029,7 @@ export function ConflictView() {
         destroyAllViews();
         setModel(null);
         setLiveRegions([]);
+        setCenterText("");
         return;
       }
 
@@ -1071,17 +1094,47 @@ export function ConflictView() {
     void mountThreeWayEditors(c, m, token);
   });
 
-  // Switch between 3-Way and Raw views cleanly
+  const hasUnsavedModeEdits = (mode: ViewMode): boolean => {
+    const c = content();
+    if (!c || c.isBinary) return false;
+    if (mode === "three-way") {
+      const m = model();
+      if (!m) return false;
+      if (centerText() !== m.initialCenterLines.join("\n")) return true;
+      const regs = liveRegions();
+      return regs.some((r, idx) => {
+        const init = m.regions[idx];
+        return init && r.status !== init.initialStatus;
+      });
+    }
+    const initialRaw = c.working || c.ours || c.theirs || "";
+    return rawText() !== initialRaw;
+  };
+
+  // Switch between 3-Way and Raw views cleanly (confirming before discarding edits)
   const switchViewMode = async (next: ViewMode) => {
     if (next === viewMode()) return;
     const c = content();
+    if (c && !c.isBinary && hasUnsavedModeEdits(viewMode())) {
+      const ok = await confirmDialog({
+        title: t("switchViewDiscardTitle"),
+        description:
+          next === "raw"
+            ? t("switchToRawDiscardDesc")
+            : t("switchToThreeWayDiscardDesc"),
+        confirmLabel: t("discardAndSwitch"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+
     setViewMode(next);
     if (!c || c.isBinary) return;
 
     const token = ++loadSeq;
     if (next === "raw") {
       destroyThreeWayViews();
-      const text = rawText() || c.working || c.ours || c.theirs || "";
+      const text = c.working || c.ours || c.theirs || "";
       setRawText(text);
       await mountRawEditor(c.path, text, token);
     } else {
@@ -1239,8 +1292,11 @@ export function ConflictView() {
       return;
     }
 
+    // Only resolve true conflict blocks so the other side's non-conflicting
+    // changes are never silently discarded. Use "Apply Non-conflicting" for
+    // single-sided changes or "Use Whole" in the pane header to take a whole file.
     applyBatch(
-      (r) => r.kind !== "equal" && r.status === "unresolved",
+      (r) => r.kind === "conflict" && r.status === "unresolved",
       () => (side === "ours" ? "accept-ours" : "accept-theirs")
     );
   };
@@ -1352,10 +1408,11 @@ export function ConflictView() {
     if (!c) return;
 
     if (!deleteFile && !keepWorkingBinary && !c.isBinary) {
+      const hasMarkers = remainingMarkers().length > 0;
       const hasPending =
         viewMode() === "raw"
-          ? rawBlocks().length > 0
-          : totalUnresolved() > 0;
+          ? hasMarkers
+          : totalUnresolved() > 0 || hasMarkers;
       if (hasPending) {
         setResolveGuardOpen(true);
         return;
@@ -1365,12 +1422,33 @@ export function ConflictView() {
     await commitResolved(deleteFile, keepWorkingBinary);
   };
 
+  const jumpToLineInView = (view: EditorView | undefined, lineNumber: number) => {
+    if (!view) return;
+    const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+    const line = view.state.doc.line(clamped);
+    view.dispatch({
+      selection: { anchor: line.from, head: line.to },
+      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    });
+    view.focus();
+  };
+
   const jumpToFirstPending = () => {
+    if (viewMode() === "raw") {
+      const firstMarker = remainingMarkers()[0];
+      if (firstMarker) jumpToLineInView(rawView, firstMarker.line);
+      return;
+    }
     const firstConflict = unresolvedConflicts()[0];
     const firstChange = unresolvedNonConflicting()[0];
     const target = firstConflict ?? firstChange;
     if (target) {
       setActiveRegion(target.id, true);
+      return;
+    }
+    const firstMarker = remainingMarkers()[0];
+    if (firstMarker) {
+      jumpToLineInView(centerView, firstMarker.line);
     }
   };
 
@@ -1603,21 +1681,25 @@ export function ConflictView() {
                     <Show
                       when={viewMode() === "three-way"}
                       fallback={
-                        <span
-                          class="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+                        <button
+                          type="button"
+                          class="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer"
                           style={{
                             background:
-                              rawBlocks().length > 0
+                              remainingMarkers().length > 0
                                 ? "var(--danger-soft)"
                                 : "var(--success-soft)",
                             color:
-                              rawBlocks().length > 0
+                              remainingMarkers().length > 0
                                 ? "var(--danger)"
                                 : "var(--success)",
                           }}
+                          onClick={jumpToFirstPending}
                         >
-                          {rawBlocks().length} markers
-                        </span>
+                          {remainingMarkers().length > 0
+                            ? `${remainingMarkers().length} ${t("conflictMarkersTag")}`
+                            : t("allChangesHandled")}
+                        </button>
                       }
                     >
                       <Show when={unresolvedConflicts().length > 0}>
@@ -1643,7 +1725,23 @@ export function ConflictView() {
                           {unresolvedNonConflicting().length} {t("nonConflictingTag")}
                         </span>
                       </Show>
-                      <Show when={totalUnresolved() === 0}>
+                      <Show when={remainingMarkers().length > 0}>
+                        <button
+                          type="button"
+                          class="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer"
+                          style={{
+                            background: "var(--danger-soft)",
+                            color: "var(--danger)",
+                          }}
+                          onClick={() => {
+                            const first = remainingMarkers()[0];
+                            if (first) jumpToLineInView(centerView, first.line);
+                          }}
+                        >
+                          {remainingMarkers().length} {t("conflictMarkersTag")}
+                        </button>
+                      </Show>
+                      <Show when={totalUnresolved() === 0 && remainingMarkers().length === 0}>
                         <span
                           class="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
                           style={{
@@ -1700,7 +1798,10 @@ export function ConflictView() {
                     <button
                       class="glass-btn !py-0.5 !px-2 text-[11px]"
                       onClick={() => resolveAllConflicts("ours")}
-                      title={t("acceptAllOurs")}
+                      disabled={
+                        viewMode() === "three-way" && unresolvedConflicts().length === 0
+                      }
+                      title={t("acceptAllConflictsOursTooltip")}
                     >
                       <ChevronsRight size={11} />
                       <span>{t("acceptAllOurs")}</span>
@@ -1708,7 +1809,10 @@ export function ConflictView() {
                     <button
                       class="glass-btn !py-0.5 !px-2 text-[11px]"
                       onClick={() => resolveAllConflicts("theirs")}
-                      title={t("acceptAllTheirs")}
+                      disabled={
+                        viewMode() === "three-way" && unresolvedConflicts().length === 0
+                      }
+                      title={t("acceptAllConflictsTheirsTooltip")}
                     >
                       <ChevronsLeft size={11} />
                       <span>{t("acceptAllTheirs")}</span>
@@ -1836,6 +1940,21 @@ export function ConflictView() {
                 >
                   <AlertTriangle size={12} />
                   <span>{t("rebaseDirectionHint")}</span>
+                </div>
+              </Show>
+
+              {/* Coarse diff budget fallback warning */}
+              <Show when={model()?.diffTruncated && viewMode() === "three-way" && !c().isBinary}>
+                <div
+                  class="banner-enter flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-[11px]"
+                  style={{
+                    background: "var(--warning-soft)",
+                    color: "var(--warning)",
+                    "border-color": "var(--divider)",
+                  }}
+                >
+                  <AlertTriangle size={12} class="shrink-0" />
+                  <span>{t("diffTruncatedNotice")}</span>
                 </div>
               </Show>
 
@@ -2144,14 +2263,16 @@ export function ConflictView() {
                         class="truncate text-[10.5px] font-normal"
                         style={{
                           color:
-                            unresolvedConflicts().length > 0
+                            unresolvedConflicts().length > 0 || remainingMarkers().length > 0
                               ? "var(--conflict-solid)"
                               : unresolvedNonConflicting().length > 0
                               ? "var(--ours-solid)"
                               : "var(--resolved-solid)",
                         }}
                       >
-                        {totalUnresolved() > 0
+                        {remainingMarkers().length > 0
+                          ? `${remainingMarkers().length} ${t("conflictMarkersTag")}`
+                          : totalUnresolved() > 0
                           ? `${totalUnresolved()} ${t("pendingChanges")}`
                           : t("allChangesHandled")}
                       </span>
@@ -2483,7 +2604,7 @@ export function ConflictView() {
                   {t("resolveGuardTitle")}
                 </h3>
                 <div class="space-y-1.5 text-[12px] text-[var(--text-secondary)]">
-                  <Show when={viewMode() === "raw" && rawBlocks().length > 0}>
+                  <Show when={remainingMarkers().length > 0}>
                     <div
                       class="flex items-center gap-2 rounded-lg px-2.5 py-1.5"
                       style={{
@@ -2491,8 +2612,13 @@ export function ConflictView() {
                         color: "var(--danger)",
                       }}
                     >
-                      <span class="font-mono font-bold">{rawBlocks().length}</span>
-                      <span>{t("resolveGuardMarkers")}</span>
+                      <span class="font-mono font-bold">{remainingMarkers().length}</span>
+                      <span>
+                        {t("resolveGuardMarkersLineHint").replace(
+                          "{lines}",
+                          markerLinesPreview()
+                        )}
+                      </span>
                     </div>
                   </Show>
                   <Show when={viewMode() === "three-way" && unresolvedConflicts().length > 0}>
@@ -2537,7 +2663,7 @@ export function ConflictView() {
                 class="glass-btn !py-1.5 !px-3 text-[12px]"
                 onClick={() => {
                   setResolveGuardOpen(false);
-                  if (viewMode() === "three-way") jumpToFirstPending();
+                  jumpToFirstPending();
                 }}
               >
                 {t("backToResolve")}
@@ -2553,7 +2679,7 @@ export function ConflictView() {
                   onClick={() => {
                     applyAllNonConflicting();
                     setResolveGuardOpen(false);
-                    if (unresolvedConflicts().length > 0) {
+                    if (unresolvedConflicts().length > 0 || remainingMarkers().length > 0) {
                       jumpToFirstPending();
                     }
                   }}

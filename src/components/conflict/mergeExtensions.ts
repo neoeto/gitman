@@ -75,6 +75,14 @@ export function buildInitialLiveRegions(
   });
 }
 
+function arraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 function remapRegionsAfterTextEdit(
   regions: LiveRegion[],
   oldDoc: Text,
@@ -118,8 +126,25 @@ function remapRegionsAfterTextEdit(
     start = Math.max(0, start);
     end = Math.max(start, end);
 
-    const nextStatus: RegionStatus =
-      touched && r.kind !== "equal" ? "manual" : r.status;
+    let nextStatus: RegionStatus = r.status;
+    if (touched && r.kind !== "equal") {
+      const currentLines =
+        newDoc.length === 0 && start === 0
+          ? []
+          : getLinesFromDoc(newDoc, start, end);
+      // If an unresolved/manual region was edited back to the exact untouched Base
+      // lines (e.g. accidental keystroke + Backspace), keep it marked unresolved so
+      // it cannot slip past the Resolve Guard. Choosing Base explicitly still works
+      // via the "Accept Base" action (`resolved-base`).
+      if (
+        (r.status === "unresolved" || r.status === "manual") &&
+        arraysEqual(currentLines, r.baseLines)
+      ) {
+        nextStatus = "unresolved";
+      } else {
+        nextStatus = "manual";
+      }
+    }
 
     if (
       start === r.startLine &&
