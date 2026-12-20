@@ -1,5 +1,3 @@
-import { createEffect, createSignal, onCleanup, Show } from "solid-js";
-import { Portal } from "solid-js/web";
 import {
   Copy,
   FileText,
@@ -13,6 +11,7 @@ import {
 } from "lucide-solid";
 import type { GraphRow } from "@/lib/types";
 import { t } from "@/stores/appStore";
+import { ContextMenu, type ContextMenuEntry } from "@/components/common/ContextMenu";
 
 export interface CommitContextMenuState {
   row: GraphRow;
@@ -38,211 +37,99 @@ interface CommitContextMenuProps {
 }
 
 export function CommitContextMenu(props: CommitContextMenuProps) {
-  let menuRef: HTMLDivElement | undefined;
-  const [pos, setPos] = createSignal<{ left: number; top: number }>({ left: 0, top: 0 });
-
-  createEffect(() => {
+  const buildItems = (): ContextMenuEntry[] => {
     const m = props.menu;
-    if (!m) return;
+    if (!m) return [];
+    const row = m.row;
+    const items: ContextMenuEntry[] = [
+      {
+        kind: "item",
+        label: t("editCommitMessage"),
+        icon: <Pencil size={13} style={{ color: "var(--accent)" }} />,
+        accent: true,
+        onSelect: () => props.onEditMessage(row),
+      },
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: t("copyHash"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => props.onCopyHash(row),
+      },
+      {
+        kind: "item",
+        label: t("copyCommitMessage"),
+        icon: <FileText size={13} class="opacity-75" />,
+        onSelect: () => props.onCopyMessage(row),
+      },
+      { kind: "separator" },
+    ];
 
-    // Initial position before measuring actual menu dimensions
-    setPos({ left: m.x, top: m.y });
+    if (props.hasCompareBase && props.compareBaseOid !== row.oid) {
+      items.push({
+        kind: "item",
+        label: t("compareWithSelectedBase"),
+        icon: <GitCompareArrows size={13} style={{ color: "var(--purple)" }} />,
+        onSelect: () => props.onCompareWithBase(row),
+      });
+    }
 
-    let pointerListenerAttached = false;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (menuRef && menuRef.contains(e.target as Node)) return;
-      props.onClose();
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        props.onClose();
+    items.push(
+      {
+        kind: "item",
+        label: t("compareWith"),
+        icon: <GitCompareArrows size={13} class="opacity-75" />,
+        onSelect: () => props.onCompareStart(row),
+      },
+      {
+        kind: "item",
+        label: t("createBranch"),
+        icon: <GitBranch size={13} class="opacity-75" />,
+        onSelect: () => props.onCreateBranch(row),
+      },
+      {
+        kind: "item",
+        label: t("cherryPick"),
+        icon: <GitCommitHorizontal size={13} class="opacity-75" />,
+        onSelect: () => props.onCherryPick(row),
+      },
+      {
+        kind: "item",
+        label: t("revert"),
+        icon: <Undo2 size={13} class="opacity-75" />,
+        onSelect: () => props.onRevert(row),
+      },
+      {
+        kind: "item",
+        label: t("interactiveRebase"),
+        icon: <Layers size={13} class="opacity-75" />,
+        onSelect: () => props.onInteractiveRebase(row),
+      },
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: t("reset"),
+        icon: <RotateCcw size={13} />,
+        danger: true,
+        onSelect: () => props.onReset(row),
       }
-    };
-    const handleDismiss = () => props.onClose();
+    );
 
-    const raf = requestAnimationFrame(() => {
-      if (menuRef) {
-        const rect = menuRef.getBoundingClientRect();
-        const pad = 8;
-        let left = m.x;
-        let top = m.y;
-
-        if (left + rect.width > window.innerWidth - pad) {
-          left = Math.max(pad, window.innerWidth - rect.width - pad);
-        }
-        if (top + rect.height > window.innerHeight - pad) {
-          top = Math.max(pad, m.y - rect.height);
-          if (top + rect.height > window.innerHeight - pad) {
-            top = Math.max(pad, window.innerHeight - rect.height - pad);
-          }
-        }
-        setPos({ left, top });
-      }
-      window.addEventListener("pointerdown", handlePointerDown, true);
-      pointerListenerAttached = true;
-    });
-
-    window.addEventListener("keydown", handleKeyDown, true);
-    window.addEventListener("resize", handleDismiss);
-    window.addEventListener("blur", handleDismiss);
-
-    onCleanup(() => {
-      cancelAnimationFrame(raf);
-      if (pointerListenerAttached) {
-        window.removeEventListener("pointerdown", handlePointerDown, true);
-      }
-      window.removeEventListener("keydown", handleKeyDown, true);
-      window.removeEventListener("resize", handleDismiss);
-      window.removeEventListener("blur", handleDismiss);
-    });
-  });
-
-  const runAction = (fn: (row: GraphRow) => void) => {
-    const m = props.menu;
-    if (!m) return;
-    props.onClose();
-    fn(m.row);
+    return items;
   };
 
   return (
-    <Show when={props.menu}>
-      {(m) => (
-        <Portal>
-          <div
-            ref={menuRef}
-            role="menu"
-            class="glass-context-menu glass-float min-w-[208px] max-w-[260px] rounded-xl p-1.5 select-none"
-            style={{
-              position: "fixed",
-              left: `${pos().left}px`,
-              top: `${pos().top}px`,
-              "z-index": 70,
-            }}
-            onContextMenu={(e) => e.preventDefault()}
-          >
-            {/* Header hint: short hash + truncated summary */}
-            <div class="mb-1 flex items-center gap-1.5 px-2 py-1 text-[10.5px] text-[var(--text-muted)]">
-              <span class="shrink-0 font-mono font-semibold text-[var(--accent)]">
-                {m().row.shortOid}
-              </span>
-              <span class="truncate">{m().row.summary}</span>
-            </div>
-
-            <div class="glass-context-sep !mt-0.5" />
-
-            {/* Primary action: Edit Commit Message */}
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item font-medium"
-              onClick={() => runAction(props.onEditMessage)}
-            >
-              <Pencil size={13} style={{ color: "var(--accent)" }} />
-              <span class="truncate">{t("editCommitMessage")}</span>
-            </button>
-
-            <div class="glass-context-sep" />
-
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item"
-              onClick={() => runAction(props.onCopyHash)}
-            >
-              <Copy size={13} class="opacity-75" />
-              <span class="truncate">{t("copyHash")}</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item"
-              onClick={() => runAction(props.onCopyMessage)}
-            >
-              <FileText size={13} class="opacity-75" />
-              <span class="truncate">{t("copyCommitMessage")}</span>
-            </button>
-
-            <div class="glass-context-sep" />
-
-            <Show when={props.hasCompareBase && props.compareBaseOid !== m().row.oid}>
-              <button
-                type="button"
-                role="menuitem"
-                class="glass-context-item"
-                onClick={() => runAction(props.onCompareWithBase)}
-              >
-                <GitCompareArrows size={13} style={{ color: "var(--purple)" }} />
-                <span class="truncate">{t("compareWithSelectedBase")}</span>
-              </button>
-            </Show>
-
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item"
-              onClick={() => runAction(props.onCompareStart)}
-            >
-              <GitCompareArrows size={13} class="opacity-75" />
-              <span class="truncate">{t("compareWith")}</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item"
-              onClick={() => runAction(props.onCreateBranch)}
-            >
-              <GitBranch size={13} class="opacity-75" />
-              <span class="truncate">{t("createBranch")}</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item"
-              onClick={() => runAction(props.onCherryPick)}
-            >
-              <GitCommitHorizontal size={13} class="opacity-75" />
-              <span class="truncate">{t("cherryPick")}</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item"
-              onClick={() => runAction(props.onRevert)}
-            >
-              <Undo2 size={13} class="opacity-75" />
-              <span class="truncate">{t("revert")}</span>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item"
-              onClick={() => runAction(props.onInteractiveRebase)}
-            >
-              <Layers size={13} class="opacity-75" />
-              <span class="truncate">{t("interactiveRebase")}</span>
-            </button>
-
-            <div class="glass-context-sep" />
-
-            <button
-              type="button"
-              role="menuitem"
-              class="glass-context-item glass-context-item-danger"
-              onClick={() => runAction(props.onReset)}
-            >
-              <RotateCcw size={13} />
-              <span class="truncate">{t("reset")}</span>
-            </button>
-          </div>
-        </Portal>
-      )}
-    </Show>
+    <ContextMenu
+      open={props.menu !== null}
+      x={props.menu?.x ?? 0}
+      y={props.menu?.y ?? 0}
+      header={
+        props.menu
+          ? { badge: props.menu.row.shortOid, title: props.menu.row.summary }
+          : undefined
+      }
+      items={buildItems()}
+      onClose={props.onClose}
+    />
   );
 }

@@ -149,6 +149,13 @@ export const ipc = {
     }),
   getLastCommitMessage: (repoPath: string) =>
     invoke<string>("get_last_commit_message", { repoPath }),
+  addToGitignore: (repoPath: string, pattern: string) =>
+    invoke<boolean>("add_to_gitignore", { repoPath, pattern }),
+  revealInFileManager: (repoPath: string, relativePath?: string | null) =>
+    invoke<void>("reveal_in_file_manager", {
+      repoPath,
+      relativePath: relativePath ?? null,
+    }),
 
   // History & blame
   getHistoryPage: (repoPath: string, query: HistoryQuery) =>

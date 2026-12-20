@@ -156,3 +156,22 @@ pub async fn get_last_commit_message(
     let runner = state.runner()?;
     ops_status::get_last_commit_message(&runner, Path::new(&repo_path)).await
 }
+
+#[tauri::command]
+pub async fn add_to_gitignore(
+    state: State<'_, AppState>,
+    repo_path: String,
+    pattern: String,
+) -> AppResult<bool> {
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _guard = lock.lock().await;
+    ops_status::add_to_gitignore(Path::new(&repo_path), &pattern)
+}
+
+#[tauri::command]
+pub async fn reveal_in_file_manager(
+    repo_path: String,
+    relative_path: Option<String>,
+) -> AppResult<()> {
+    ops_status::reveal_in_file_manager(Path::new(&repo_path), relative_path.as_deref())
+}

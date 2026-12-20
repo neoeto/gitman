@@ -1,21 +1,40 @@
 import { createEffect, createSignal, For, on, Show } from "solid-js";
-import { AlertTriangle, Check, Minus, Plus, Undo2 } from "lucide-solid";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  EyeOff,
+  FileSearch,
+  FolderOpen,
+  History,
+  Minus,
+  Plus,
+  Undo2,
+} from "lucide-solid";
 import { ipc } from "@/lib/ipc";
 import type { ParsedDiff, StatusEntry } from "@/lib/types";
 import {
   activeRepoPath,
   attachSheen,
   handleError,
+  loadHistory,
   notify,
   prefs,
   refreshAllActiveRepo,
   repoStatus,
   setActiveConflictFile,
   setActiveView,
+  setBlameTarget,
+  setHistoryFileFilter,
   t,
 } from "@/stores/appStore";
 import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
+import {
+  ContextMenu,
+  type ContextMenuEntry,
+  preventContextMenuSelection,
+} from "@/components/common/ContextMenu";
 import { confirmDialog } from "@/stores/dialogStore";
 import {
   clampNumber,
@@ -35,6 +54,12 @@ export function ChangesView() {
   const [signOff, setSignOff] = createSignal(false);
   const [noVerify, setNoVerify] = createSignal(false);
   const [committing, setCommitting] = createSignal(false);
+  const [fileMenu, setFileMenu] = createSignal<{
+    entry: StatusEntry;
+    staged: boolean;
+    x: number;
+    y: number;
+  } | null>(null);
 
   let containerRef: HTMLDivElement | undefined;
   let leftColRef: HTMLDivElement | undefined;
@@ -85,6 +110,7 @@ export function ChangesView() {
       () => {
         setSelected(null);
         setDiff(null);
+        setFileMenu(null);
       },
       { defer: true }
     )
@@ -166,14 +192,183 @@ export function ChangesView() {
     }
   };
 
-  const FileRow = (p: { entry: StatusEntry; staged: boolean }) => (
+  const handleDiscardEntry = async (entry: StatusEntry) => {
+    const rp = activeRepoPath();
+    if (!rp) return;
+    const ok = await confirmDialog({
+      title: t("discardFileTitle"),
+      description: entry.untracked ? t("discardUntrackedDesc") : t("discardFileDesc"),
+      detail: entry.path,
+      warning: t("discardFileWarning"),
+      confirmLabel: t("discardConfirm"),
+      danger: true,
+    });
+    if (!ok) return;
+    await ipc
+      .discardFiles(
+        rp,
+        entry.untracked ? [] : [entry.path],
+        entry.untracked ? [entry.path] : []
+      )
+      .catch(handleError);
+    await refreshAllActiveRepo();
+  };
+
+  const joinFullPath = (repoPath: string, relPath: string) => {
+    const sep = repoPath.includes("\\") ? "\\" : "/";
+    const base = repoPath.replace(/[\\/]+$/, "");
+    const rel = relPath.replace(/^[/\\]+/, "").replace(/[\\/]/g, sep);
+    return `${base}${sep}${rel}`;
+  };
+
+  const openFileHistory = (filePath: string) => {
+    setHistoryFileFilter(filePath);
+    setActiveView("history");
+    void loadHistory(true);
+  };
+
+  const buildFileMenuItems = (): ContextMenuEntry[] => {
+    const m = fileMenu();
+    const rp = activeRepoPath();
+    if (!m || !rp) return [];
+    const { entry, staged } = m;
+    const items: ContextMenuEntry[] = [];
+
+    if (entry.conflicted) {
+      items.push({
+        kind: "item",
+        label: t("resolveConflicts"),
+        icon: <AlertTriangle size={13} style={{ color: "var(--danger)" }} />,
+        accent: true,
+        onSelect: () => {
+          setActiveConflictFile(entry.path);
+          setActiveView("conflict");
+        },
+      });
+    } else if (staged) {
+      items.push({
+        kind: "item",
+        label: t("unstageFile"),
+        icon: <Minus size={13} style={{ color: "var(--accent)" }} />,
+        accent: true,
+        onSelect: async () => {
+          await ipc.unstageFiles(rp, [entry.path]).catch(handleError);
+          await refreshAllActiveRepo();
+        },
+      });
+    } else {
+      items.push(
+        {
+          kind: "item",
+          label: t("stageFile"),
+          icon: <Plus size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: async () => {
+            await ipc.stageFiles(rp, [entry.path]).catch(handleError);
+            await refreshAllActiveRepo();
+          },
+        },
+        {
+          kind: "item",
+          label: t("discard"),
+          icon: <Undo2 size={13} />,
+          danger: true,
+          onSelect: () => void handleDiscardEntry(entry),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("addToGitignore"),
+          icon: <EyeOff size={13} class="opacity-75" />,
+          onSelect: async () => {
+            try {
+              const added = await ipc.addToGitignore(rp, entry.path);
+              notify(
+                added ? "success" : "info",
+                added
+                  ? `${t("addedToGitignore")}: ${entry.path}`
+                  : `${t("alreadyInGitignore")}: ${entry.path}`
+              );
+              await refreshAllActiveRepo();
+            } catch (err) {
+              handleError(err);
+            }
+          },
+        }
+      );
+    }
+
+    if (!entry.untracked) {
+      items.push(
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("fileHistory"),
+          icon: <History size={13} class="opacity-75" />,
+          onSelect: () => openFileHistory(entry.path),
+        },
+        {
+          kind: "item",
+          label: t("blame"),
+          icon: <FileSearch size={13} class="opacity-75" />,
+          onSelect: () => setBlameTarget({ filePath: entry.path }),
+        }
+      );
+    }
+
+    items.push(
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: t("revealInFinder"),
+        icon: <FolderOpen size={13} class="opacity-75" />,
+        onSelect: () => void ipc.revealInFileManager(rp, entry.path).catch(handleError),
+      },
+      {
+        kind: "item",
+        label: t("copyRelativePath"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          void navigator.clipboard.writeText(entry.path);
+          notify("info", `${t("copiedToClipboard")}: ${entry.path}`);
+        },
+      },
+      {
+        kind: "item",
+        label: t("copyFullPath"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          const full = joinFullPath(rp, entry.path);
+          void navigator.clipboard.writeText(full);
+          notify("info", `${t("copiedToClipboard")}: ${full}`);
+        },
+      }
+    );
+
+    return items;
+  };
+
+  const FileRow = (p: { entry: StatusEntry; staged: boolean }) => {
+    const isMenuTarget = () =>
+      fileMenu()?.entry.path === p.entry.path && fileMenu()?.staged === p.staged;
+    return (
     <div
-      class="group flex items-center gap-2 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+      class="group flex items-center gap-2 rounded-lg px-2 py-1 text-[12px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
       style={{
         background:
           selected()?.entry.path === p.entry.path && selected()?.staged === p.staged
             ? "var(--accent-soft)"
+            : isMenuTarget()
+            ? "var(--glass-pill-hover)"
             : undefined,
+        "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
+      }}
+      onMouseDown={preventContextMenuSelection}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        window.getSelection()?.removeAllRanges();
+        setFileMenu({ entry: p.entry, staged: p.staged, x: e.clientX, y: e.clientY });
       }}
       onClick={() => {
         if (p.entry.conflicted) {
@@ -211,27 +406,9 @@ export function ChangesView() {
           <button
             class="rounded p-0.5 text-[var(--danger)] hover:bg-black/10 dark:hover:bg-white/10"
             title={t("discard")}
-            onClick={async (e) => {
+            onClick={(e) => {
               e.stopPropagation();
-              const rp = activeRepoPath();
-              if (!rp) return;
-              const ok = await confirmDialog({
-                title: t("discardFileTitle"),
-                description: p.entry.untracked ? t("discardUntrackedDesc") : t("discardFileDesc"),
-                detail: p.entry.path,
-                warning: t("discardFileWarning"),
-                confirmLabel: t("discardConfirm"),
-                danger: true,
-              });
-              if (!ok) return;
-              await ipc
-                .discardFiles(
-                  rp,
-                  p.entry.untracked ? [] : [p.entry.path],
-                  p.entry.untracked ? [p.entry.path] : []
-                )
-                .catch(handleError);
-              await refreshAllActiveRepo();
+              void handleDiscardEntry(p.entry);
             }}
           >
             <Undo2 size={12} />
@@ -254,7 +431,8 @@ export function ChangesView() {
         </Show>
       </div>
     </div>
-  );
+    );
+  };
 
   const totalCount = () => {
     const s = repoStatus();
@@ -274,7 +452,12 @@ export function ChangesView() {
         }}
       >
         <div class="glass-content flex flex-1 min-h-[120px] flex-col overflow-hidden rounded-xl p-2">
-          <div class="flex-1 overflow-y-auto space-y-3">
+          <div
+            class="flex-1 overflow-y-auto space-y-3"
+            onScroll={() => {
+              if (fileMenu()) setFileMenu(null);
+            }}
+          >
             <Show when={totalCount() === 0}>
               <div class="flex h-full flex-col items-center justify-center gap-2 text-center text-[12px] text-[var(--text-muted)]">
                 <Check size={24} style={{ color: "var(--success)" }} />
@@ -467,6 +650,31 @@ export function ChangesView() {
           onHunkAction={(h, l, act) => void handleHunkAction(h, l, act)}
         />
       </div>
+
+      <ContextMenu
+        open={fileMenu() !== null}
+        x={fileMenu()?.x ?? 0}
+        y={fileMenu()?.y ?? 0}
+        header={
+          fileMenu()
+            ? {
+                badge: fileMenu()!.entry.conflicted
+                  ? "!"
+                  : fileMenu()!.staged
+                  ? fileMenu()!.entry.indexStatus
+                  : fileMenu()!.entry.worktreeStatus,
+                badgeColor: badgeColor(
+                  fileMenu()!.staged
+                    ? fileMenu()!.entry.indexStatus
+                    : fileMenu()!.entry.worktreeStatus
+                ),
+                title: fileMenu()!.entry.path.split(/[\\/]/).pop() || fileMenu()!.entry.path,
+              }
+            : undefined
+        }
+        items={buildFileMenuItems()}
+        onClose={() => setFileMenu(null)}
+      />
     </div>
   );
 }

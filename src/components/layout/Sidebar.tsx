@@ -1,28 +1,34 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import {
   Archive,
+  Check,
   ChevronRight,
   Cloud,
+  Copy,
   FolderGit2,
+  FolderOpen,
   FolderPlus,
   GitBranch,
   GitCompareArrows,
   GitMerge,
   Globe,
+  History,
   Layers,
   Lock,
   PanelLeftClose,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   Settings2,
   Star,
   Tag,
   Trash2,
+  Upload,
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
-import type { RefItem } from "@/lib/types";
+import type { RefItem, RepoEntry, StashItem } from "@/lib/types";
 import {
   activeRepoPath,
   busyTask,
@@ -47,6 +53,13 @@ import {
   t,
   worktrees,
 } from "@/stores/appStore";
+import {
+  ContextMenu,
+  type ContextMenuEntry,
+  type ContextMenuHeader,
+  preventContextMenuSelection,
+} from "@/components/common/ContextMenu";
+import { confirmDialog, promptDialog } from "@/stores/dialogStore";
 
 export function Sidebar() {
   const [openRepos, setOpenRepos] = createSignal(true);
@@ -59,6 +72,13 @@ export function Sidebar() {
   const [newBranchName, setNewBranchName] = createSignal<string | null>(null);
   const [newTagName, setNewTagName] = createSignal<string | null>(null);
   const [newStashMsg, setNewStashMsg] = createSignal<string | null>(null);
+
+  type SidebarMenuState =
+    | { kind: "repo"; repo: RepoEntry; x: number; y: number }
+    | { kind: "ref"; refItem: RefItem; x: number; y: number }
+    | { kind: "stash"; stash: StashItem; x: number; y: number };
+
+  const [sidebarMenu, setSidebarMenu] = createSignal<SidebarMenuState | null>(null);
 
   const localRefs = createMemo(() => refs().filter((r) => r.kind === "local"));
   const remoteRefs = createMemo(() => refs().filter((r) => r.kind === "remote"));
@@ -86,13 +106,465 @@ export function Sidebar() {
   const handleDeleteBranch = async (r: RefItem, force = false) => {
     const p = activeRepoPath();
     if (!p) return;
+    const isRemote = r.kind === "remote";
+    const ok = await confirmDialog({
+      title: isRemote ? t("deleteRemoteBranch") : t("deleteBranchConfirmTitle"),
+      description: isRemote
+        ? t("deleteRemoteBranchConfirmDesc")
+        : force
+        ? t("forceDeleteBranchConfirmDesc")
+        : t("deleteBranchConfirmDesc"),
+      detail: r.name,
+      confirmLabel: isRemote
+        ? t("deleteRemoteBranch")
+        : force
+        ? t("forceDeleteBranch")
+        : t("deleteBranch"),
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await ipc.deleteBranch(p, r.name, force, r.kind === "remote");
+      await ipc.deleteBranch(p, r.name, force, isRemote);
       notify("success", `Deleted ${r.name}`);
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
     }
+  };
+
+  const handleRenameBranch = async (r: RefItem) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const nextName = await promptDialog({
+      title: t("renameBranchTitle"),
+      detail: r.name,
+      label: t("newBranchNameLabel"),
+      placeholder: t("renameBranchPlaceholder"),
+      defaultValue: r.name,
+      confirmLabel: t("save"),
+    });
+    if (!nextName?.trim() || nextName.trim() === r.name) return;
+    try {
+      await ipc.renameBranch(p, r.name, nextName.trim());
+      notify("success", `${r.name} → ${nextName.trim()}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleCreateBranchFromRef = async (startRef: string) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const name = await promptDialog({
+      title: t("newBranchDialogTitle"),
+      detail: startRef,
+      label: t("newBranchNameLabel"),
+      placeholder: t("newBranchNamePlaceholder"),
+      confirmLabel: t("createBranch"),
+    });
+    if (!name?.trim()) return;
+    try {
+      await ipc.createBranch(p, name.trim(), startRef, true);
+      notify("success", `Created & switched to ${name.trim()}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleRebaseOntoRef = async (target: string) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    try {
+      const msg = await ipc.rebaseOnto(p, target);
+      notify("info", msg || `Rebased onto ${target}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleDeleteTag = async (tagName: string) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const ok = await confirmDialog({
+      title: t("deleteTagConfirmTitle"),
+      description: t("deleteTagConfirmDesc"),
+      detail: tagName,
+      confirmLabel: t("deleteTag"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await ipc.deleteTag(p, tagName);
+      notify("success", `Deleted tag ${tagName}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleDropStash = async (st: StashItem) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const ok = await confirmDialog({
+      title: t("dropStashConfirmTitle"),
+      description: t("dropStashConfirmDesc"),
+      detail: `${st.refName}: ${st.message}`,
+      confirmLabel: t("dropStash"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await ipc.dropStash(p, st.refName);
+      notify("success", `Dropped ${st.refName}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleStashToBranch = async (st: StashItem) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const name = await promptDialog({
+      title: t("stashToBranch"),
+      detail: `${st.refName}: ${st.message}`,
+      label: t("newBranchNameLabel"),
+      placeholder: t("newBranchNamePlaceholder"),
+      confirmLabel: t("createBranch"),
+    });
+    if (!name?.trim()) return;
+    try {
+      await ipc.stashToBranch(p, name.trim(), st.refName);
+      notify("success", `Created branch ${name.trim()} from ${st.refName}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const openSidebarContextMenu = (state: SidebarMenuState, e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    window.getSelection()?.removeAllRanges();
+    setSidebarMenu(state);
+  };
+
+  const sidebarMenuHeader = (): ContextMenuHeader | undefined => {
+    const m = sidebarMenu();
+    if (!m) return undefined;
+    if (m.kind === "repo") {
+      return { badge: "REPO", title: m.repo.name };
+    }
+    if (m.kind === "stash") {
+      return { badge: m.stash.refName, title: m.stash.message };
+    }
+    const r = m.refItem;
+    return {
+      badge: r.kind === "tag" ? "TAG" : r.kind === "remote" ? "REMOTE" : r.isHead ? "HEAD" : "BRANCH",
+      badgeColor: r.kind === "tag" ? "var(--warning)" : r.kind === "remote" ? "var(--purple)" : "var(--accent)",
+      title: r.name,
+    };
+  };
+
+  const buildSidebarMenuItems = (): ContextMenuEntry[] => {
+    const m = sidebarMenu();
+    const p = activeRepoPath();
+    if (!m) return [];
+
+    if (m.kind === "repo") {
+      const repo = m.repo;
+      return [
+        {
+          kind: "item",
+          label: t("revealInFinder"),
+          icon: <FolderOpen size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: () => void ipc.revealInFileManager(repo.path, null).catch(handleError),
+        },
+        {
+          kind: "item",
+          label: t("copyFullPath"),
+          icon: <Copy size={13} class="opacity-75" />,
+          onSelect: () => {
+            void navigator.clipboard.writeText(repo.path);
+            notify("info", `${t("copiedToClipboard")}: ${repo.path}`);
+          },
+        },
+      ];
+    }
+
+    if (!p) return [];
+
+    if (m.kind === "stash") {
+      const st = m.stash;
+      return [
+        {
+          kind: "item",
+          label: t("popStash"),
+          icon: <Play size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: async () => {
+            await ipc.applyStash(p, st.refName, true).catch(handleError);
+            await refreshAllActiveRepo();
+          },
+        },
+        {
+          kind: "item",
+          label: t("applyStash"),
+          icon: <Check size={13} class="opacity-75" />,
+          onSelect: async () => {
+            await ipc.applyStash(p, st.refName, false).catch(handleError);
+            await refreshAllActiveRepo();
+          },
+        },
+        {
+          kind: "item",
+          label: t("stashToBranch"),
+          icon: <GitBranch size={13} class="opacity-75" />,
+          onSelect: () => void handleStashToBranch(st),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("copyStashRef"),
+          icon: <Copy size={13} class="opacity-75" />,
+          onSelect: () => {
+            void navigator.clipboard.writeText(st.refName);
+            notify("info", `${t("copiedToClipboard")}: ${st.refName}`);
+          },
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("dropStash"),
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => void handleDropStash(st),
+        },
+      ];
+    }
+
+    const r = m.refItem;
+
+    if (r.kind === "tag") {
+      const defaultRemote = remotes().find((x) => x.name === "origin")?.name ?? remotes()[0]?.name ?? null;
+      const items: ContextMenuEntry[] = [
+        {
+          kind: "item",
+          label: t("viewInHistory"),
+          icon: <History size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: () => {
+            setHistoryScope(r.name);
+            setActiveView("history");
+          },
+        },
+        {
+          kind: "item",
+          label: t("compareWithHead"),
+          icon: <GitCompareArrows size={13} class="opacity-75" />,
+          onSelect: () => openCommitCompare("HEAD", r.name),
+        },
+        {
+          kind: "item",
+          label: t("newBranchFromHere"),
+          icon: <GitBranch size={13} class="opacity-75" />,
+          onSelect: () => void handleCreateBranchFromRef(r.name),
+        },
+      ];
+      if (defaultRemote) {
+        items.push({
+          kind: "item",
+          label: `${t("pushTag")} (${defaultRemote})`,
+          icon: <Upload size={13} class="opacity-75" />,
+          disabled: !!busyTask(),
+          onSelect: async () => {
+            try {
+              await ipc.pushTag(p, defaultRemote, r.name);
+              notify("success", `Pushed tag ${r.name} → ${defaultRemote}`);
+            } catch (err) {
+              handleError(err);
+            }
+          },
+        });
+      }
+      items.push(
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("copyTagName"),
+          icon: <Copy size={13} class="opacity-75" />,
+          onSelect: () => {
+            void navigator.clipboard.writeText(r.name);
+            notify("info", `${t("copiedToClipboard")}: ${r.name}`);
+          },
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("deleteTag"),
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => void handleDeleteTag(r.name),
+        }
+      );
+      return items;
+    }
+
+    if (r.kind === "remote") {
+      return [
+        {
+          kind: "item",
+          label: t("checkoutAndTrack"),
+          icon: <GitBranch size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: () => void handleCheckout(r),
+        },
+        {
+          kind: "item",
+          label: t("mergeIntoCurrent"),
+          icon: <GitMerge size={13} class="opacity-75" />,
+          onSelect: () => void handleMerge(r),
+        },
+        {
+          kind: "item",
+          label: t("rebaseCurrentOnto"),
+          icon: <Layers size={13} class="opacity-75" />,
+          onSelect: () => void handleRebaseOntoRef(r.name),
+        },
+        {
+          kind: "item",
+          label: t("compareWithHead"),
+          icon: <GitCompareArrows size={13} class="opacity-75" />,
+          onSelect: () => openCommitCompare("HEAD", r.name),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("copyBranchName"),
+          icon: <Copy size={13} class="opacity-75" />,
+          onSelect: () => {
+            void navigator.clipboard.writeText(r.name);
+            notify("info", `${t("copiedToClipboard")}: ${r.name}`);
+          },
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("deleteRemoteBranch"),
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => void handleDeleteBranch(r, false),
+        },
+      ];
+    }
+
+    // Local branch
+    const items: ContextMenuEntry[] = [];
+    if (!r.isHead) {
+      items.push(
+        {
+          kind: "item",
+          label: t("checkoutBranch"),
+          icon: <GitBranch size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: () => void handleCheckout(r),
+        },
+        {
+          kind: "item",
+          label: t("mergeIntoCurrent"),
+          icon: <GitMerge size={13} class="opacity-75" />,
+          onSelect: () => void handleMerge(r),
+        },
+        {
+          kind: "item",
+          label: t("rebaseCurrentOnto"),
+          icon: <Layers size={13} class="opacity-75" />,
+          onSelect: () => void handleRebaseOntoRef(r.name),
+        },
+        {
+          kind: "item",
+          label: t("interactiveRebase"),
+          icon: <Layers size={13} style={{ color: "var(--purple)" }} />,
+          onSelect: () => setRebaseModalOnto(r.name),
+        },
+        { kind: "separator" }
+      );
+    }
+
+    const defaultRemote = remotes().find((x) => x.name === "origin")?.name ?? remotes()[0]?.name ?? null;
+    if (defaultRemote) {
+      items.push({
+        kind: "item",
+        label: t("pushBranch"),
+        icon: <Upload size={13} class="opacity-75" />,
+        disabled: !!busyTask(),
+        onSelect: () => {
+          void runWithProgress(`${t("push")} ${r.name}`, (jobId, push) =>
+            ipc.pushBranch(jobId, p, defaultRemote, r.name, false, !r.upstream, false, push)
+          );
+        },
+      });
+    }
+
+    items.push({
+      kind: "item",
+      label: t("newBranchFromHere"),
+      icon: <Plus size={13} class="opacity-75" />,
+      onSelect: () => void handleCreateBranchFromRef(r.name),
+    });
+
+    if (!r.isHead) {
+      items.push({
+        kind: "item",
+        label: t("compareWithHead"),
+        icon: <GitCompareArrows size={13} class="opacity-75" />,
+        onSelect: () => openCommitCompare("HEAD", r.name),
+      });
+    }
+
+    items.push(
+      {
+        kind: "item",
+        label: t("renameBranch"),
+        icon: <Pencil size={13} class="opacity-75" />,
+        onSelect: () => void handleRenameBranch(r),
+      },
+      {
+        kind: "item",
+        label: t("copyBranchName"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          void navigator.clipboard.writeText(r.name);
+          notify("info", `${t("copiedToClipboard")}: ${r.name}`);
+        },
+      }
+    );
+
+    if (!r.isHead) {
+      items.push(
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("deleteBranch"),
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => void handleDeleteBranch(r, false),
+        },
+        {
+          kind: "item",
+          label: t("forceDeleteBranch"),
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => void handleDeleteBranch(r, true),
+        }
+      );
+    }
+
+    return items;
   };
 
   const handleMerge = async (r: RefItem) => {
@@ -171,7 +643,12 @@ export function Sidebar() {
         </button>
       </div>
 
-      <div class="flex-1 overflow-y-auto px-1.5 py-2 space-y-2">
+      <div
+        class="flex-1 overflow-y-auto px-1.5 py-2 space-y-2"
+        onScroll={() => {
+          if (sidebarMenu()) setSidebarMenu(null);
+        }}
+      >
         {/* Repositories */}
         <div>
           <button class={sectionBtnClass} onClick={() => setOpenRepos((v) => !v)}>
@@ -185,13 +662,25 @@ export function Sidebar() {
               <For each={repos()}>
                 {(repo) => {
                   const isActive = () => activeRepoPath() === repo.path;
+                  const isMenuTarget = () =>
+                    sidebarMenu()?.kind === "repo" &&
+                    (sidebarMenu() as Extract<SidebarMenuState, { kind: "repo" }>).repo.path === repo.path;
                   return (
                     <div
-                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer transition-colors"
+                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer select-none transition-colors"
                       style={{
-                        background: isActive() ? "var(--accent-soft)" : undefined,
+                        background: isActive()
+                          ? "var(--accent-soft)"
+                          : isMenuTarget()
+                          ? "var(--glass-pill-hover)"
+                          : undefined,
                         color: isActive() ? "var(--accent)" : "var(--text-primary)",
+                        "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
                       }}
+                      onMouseDown={preventContextMenuSelection}
+                      onContextMenu={(e) =>
+                        openSidebarContextMenu({ kind: "repo", repo, x: e.clientX, y: e.clientY }, e)
+                      }
                       onClick={() => void openPathAsTab(repo.path)}
                       title={repo.path}
                     >
@@ -313,13 +802,26 @@ export function Sidebar() {
                   </div>
                 </Show>
                 <For each={localRefs()}>
-                  {(r) => (
+                  {(r) => {
+                    const isMenuTarget = () =>
+                      sidebarMenu()?.kind === "ref" &&
+                      (sidebarMenu() as Extract<SidebarMenuState, { kind: "ref" }>).refItem.fullName === r.fullName;
+                    return (
                     <div
-                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
                       style={{
-                        background: r.isHead ? "var(--accent-soft)" : undefined,
+                        background: r.isHead
+                          ? "var(--accent-soft)"
+                          : isMenuTarget()
+                          ? "var(--glass-pill-hover)"
+                          : undefined,
                         color: r.isHead ? "var(--accent)" : "var(--text-primary)",
+                        "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
                       }}
+                      onMouseDown={preventContextMenuSelection}
+                      onContextMenu={(e) =>
+                        openSidebarContextMenu({ kind: "ref", refItem: r, x: e.clientX, y: e.clientY }, e)
+                      }
                       onClick={() => {
                         setHistoryScope(r.name);
                         setActiveView("history");
@@ -385,7 +887,8 @@ export function Sidebar() {
                         </div>
                       </Show>
                     </div>
-                  )}
+                    );
+                  }}
                 </For>
               </div>
             </Show>
@@ -402,9 +905,21 @@ export function Sidebar() {
             <Show when={openRemote()}>
               <div class="accordion-enter mt-0.5 space-y-0.5">
                 <For each={remoteRefs()}>
-                  {(r) => (
+                  {(r) => {
+                    const isMenuTarget = () =>
+                      sidebarMenu()?.kind === "ref" &&
+                      (sidebarMenu() as Extract<SidebarMenuState, { kind: "ref" }>).refItem.fullName === r.fullName;
+                    return (
                     <div
-                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
+                      style={{
+                        background: isMenuTarget() ? "var(--glass-pill-hover)" : undefined,
+                        "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
+                      }}
+                      onMouseDown={preventContextMenuSelection}
+                      onContextMenu={(e) =>
+                        openSidebarContextMenu({ kind: "ref", refItem: r, x: e.clientX, y: e.clientY }, e)
+                      }
                       onDblClick={() => void handleCheckout(r)}
                       title="Double-click to track & checkout"
                     >
@@ -421,7 +936,8 @@ export function Sidebar() {
                         <GitCompareArrows size={11} />
                       </button>
                     </div>
-                  )}
+                    );
+                  }}
                 </For>
               </div>
             </Show>
@@ -468,8 +984,22 @@ export function Sidebar() {
                   </div>
                 </Show>
                 <For each={tagRefs()}>
-                  {(r) => (
-                    <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] hover:bg-black/5 dark:hover:bg-white/5">
+                  {(r) => {
+                    const isMenuTarget = () =>
+                      sidebarMenu()?.kind === "ref" &&
+                      (sidebarMenu() as Extract<SidebarMenuState, { kind: "ref" }>).refItem.fullName === r.fullName;
+                    return (
+                    <div
+                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
+                      style={{
+                        background: isMenuTarget() ? "var(--glass-pill-hover)" : undefined,
+                        "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
+                      }}
+                      onMouseDown={preventContextMenuSelection}
+                      onContextMenu={(e) =>
+                        openSidebarContextMenu({ kind: "ref", refItem: r, x: e.clientX, y: e.clientY }, e)
+                      }
+                    >
                       <Tag size={12} class="shrink-0 opacity-70" style={{ color: "var(--warning)" }} />
                       <span class="truncate flex-1">{r.name}</span>
                       <button
@@ -483,18 +1013,17 @@ export function Sidebar() {
                         <GitCompareArrows size={11} />
                       </button>
                       <button
-                        class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          await ipc.deleteTag(p, r.name).catch(handleError);
-                          await refreshAllActiveRepo();
+                        class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10 cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteTag(r.name);
                         }}
                       >
                         <Trash2 size={11} />
                       </button>
                     </div>
-                  )}
+                    );
+                  }}
                 </For>
               </div>
             </Show>
@@ -541,8 +1070,22 @@ export function Sidebar() {
                   </div>
                 </Show>
                 <For each={stashes()}>
-                  {(st) => (
-                    <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] hover:bg-black/5 dark:hover:bg-white/5">
+                  {(st) => {
+                    const isMenuTarget = () =>
+                      sidebarMenu()?.kind === "stash" &&
+                      (sidebarMenu() as Extract<SidebarMenuState, { kind: "stash" }>).stash.refName === st.refName;
+                    return (
+                    <div
+                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
+                      style={{
+                        background: isMenuTarget() ? "var(--glass-pill-hover)" : undefined,
+                        "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
+                      }}
+                      onMouseDown={preventContextMenuSelection}
+                      onContextMenu={(e) =>
+                        openSidebarContextMenu({ kind: "stash", stash: st, x: e.clientX, y: e.clientY }, e)
+                      }
+                    >
                       <Archive size={12} class="shrink-0 opacity-70" />
                       <span class="truncate flex-1" title={st.message}>
                         {st.refName}: {st.message}
@@ -560,17 +1103,16 @@ export function Sidebar() {
                       </button>
                       <button
                         class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] cursor-pointer"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          await ipc.dropStash(p, st.refName).catch(handleError);
-                          await refreshAllActiveRepo();
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDropStash(st);
                         }}
                       >
                         <Trash2 size={11} />
                       </button>
                     </div>
-                  )}
+                    );
+                  }}
                 </For>
               </div>
             </Show>
@@ -684,6 +1226,15 @@ export function Sidebar() {
           </div>
         </Show>
       </div>
+
+      <ContextMenu
+        open={sidebarMenu() !== null}
+        x={sidebarMenu()?.x ?? 0}
+        y={sidebarMenu()?.y ?? 0}
+        header={sidebarMenuHeader()}
+        items={buildSidebarMenuItems()}
+        onClose={() => setSidebarMenu(null)}
+      />
     </aside>
   );
 }

@@ -2,9 +2,12 @@ import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "s
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import {
   Copy,
+  FileSearch,
+  FolderOpen,
   GitBranch,
   GitCommitHorizontal,
   GitCompareArrows,
+  History,
   Layers,
   RotateCcw,
   Search,
@@ -36,6 +39,7 @@ import {
   notify,
   prefs,
   refreshAllActiveRepo,
+  setBlameTarget,
   setCompareRequest,
   setHistoryAuthor,
   setHistoryFileFilter,
@@ -53,6 +57,11 @@ import {
 } from "@/components/history/CommitContextMenu";
 import { EditCommitMessageModal } from "@/components/history/EditCommitMessageModal";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
+import {
+  ContextMenu,
+  type ContextMenuEntry,
+  preventContextMenuSelection,
+} from "@/components/common/ContextMenu";
 import { promptDialog, resetDialog } from "@/stores/dialogStore";
 import {
   clampNumber,
@@ -166,6 +175,13 @@ export function HistoryView() {
 
   // Right-click context menu & edit commit message modal state
   const [contextMenu, setContextMenu] = createSignal<CommitContextMenuState | null>(null);
+  const [commitFileMenu, setCommitFileMenu] = createSignal<{
+    path: string;
+    status: string;
+    oid: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [editCommitOid, setEditCommitOid] = createSignal<string | null>(null);
 
   let singleCommitSeq = 0;
@@ -283,6 +299,7 @@ export function HistoryView() {
         setCompareFileDiff(null);
         setCompareRequest(null);
         setContextMenu(null);
+        setCommitFileMenu(null);
         setEditCommitOid(null);
       },
       { defer: true }
@@ -626,6 +643,63 @@ export function HistoryView() {
     if (result.rewrittenCount > 0 && !isCompareActive()) {
       await selectCommit(result.newOid);
     }
+  };
+
+  const joinFullPath = (repoPath: string, relPath: string) => {
+    const sep = repoPath.includes("\\") ? "\\" : "/";
+    const base = repoPath.replace(/[\\/]+$/, "");
+    const rel = relPath.replace(/^[/\\]+/, "").replace(/[\\/]/g, sep);
+    return `${base}${sep}${rel}`;
+  };
+
+  const buildCommitFileMenuItems = (): ContextMenuEntry[] => {
+    const m = commitFileMenu();
+    const rp = activeRepoPath();
+    if (!m || !rp) return [];
+    return [
+      {
+        kind: "item",
+        label: t("fileHistory"),
+        icon: <History size={13} style={{ color: "var(--accent)" }} />,
+        accent: true,
+        onSelect: () => {
+          setHistoryFileFilter(m.path);
+          void loadHistory(true);
+        },
+      },
+      {
+        kind: "item",
+        label: t("blame"),
+        icon: <FileSearch size={13} class="opacity-75" />,
+        onSelect: () => setBlameTarget({ filePath: m.path, rev: m.oid }),
+      },
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: t("revealInFinder"),
+        icon: <FolderOpen size={13} class="opacity-75" />,
+        onSelect: () => void ipc.revealInFileManager(rp, m.path).catch(handleError),
+      },
+      {
+        kind: "item",
+        label: t("copyRelativePath"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          void navigator.clipboard.writeText(m.path);
+          notify("info", `${t("copiedToClipboard")}: ${m.path}`);
+        },
+      },
+      {
+        kind: "item",
+        label: t("copyFullPath"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          const full = joinFullPath(rp, m.path);
+          void navigator.clipboard.writeText(full);
+          notify("info", `${t("copiedToClipboard")}: ${full}`);
+        },
+      },
+    ];
   };
 
   const isRowCompareBase = (oid: string) => {
@@ -1073,11 +1147,34 @@ export function HistoryView() {
                   {/* Changed Files */}
                   <div class="min-h-[60px] flex-1 overflow-y-auto space-y-0.5 pt-1">
                     <For each={det().files}>
-                      {(f) => (
+                      {(f) => {
+                        const isMenuTarget = () => commitFileMenu()?.path === f.path;
+                        return (
                         <div
-                          class="flex items-center gap-2 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                          class="flex items-center gap-2 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
                           style={{
-                            background: selectedFile() === f.path ? "var(--accent-soft)" : undefined,
+                            background:
+                              selectedFile() === f.path
+                                ? "var(--accent-soft)"
+                                : isMenuTarget()
+                                ? "var(--glass-pill-hover)"
+                                : undefined,
+                            "box-shadow": isMenuTarget()
+                              ? "inset 0 0 0 1px var(--accent)"
+                              : undefined,
+                          }}
+                          onMouseDown={preventContextMenuSelection}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            window.getSelection()?.removeAllRanges();
+                            setCommitFileMenu({
+                              path: f.path,
+                              status: f.status,
+                              oid: det().oid,
+                              x: e.clientX,
+                              y: e.clientY,
+                            });
                           }}
                           onClick={() => void openCommitFile(f.path)}
                         >
@@ -1088,7 +1185,8 @@ export function HistoryView() {
                             {f.path}
                           </span>
                         </div>
-                      )}
+                        );
+                      }}
                     </For>
                   </div>
                 </div>
@@ -1161,6 +1259,23 @@ export function HistoryView() {
         oid={editCommitOid()}
         onClose={() => setEditCommitOid(null)}
         onReworded={handleCommitReworded}
+      />
+
+      <ContextMenu
+        open={commitFileMenu() !== null}
+        x={commitFileMenu()?.x ?? 0}
+        y={commitFileMenu()?.y ?? 0}
+        header={
+          commitFileMenu()
+            ? {
+                badge: commitFileMenu()!.status,
+                title:
+                  commitFileMenu()!.path.split(/[\\/]/).pop() || commitFileMenu()!.path,
+              }
+            : undefined
+        }
+        items={buildCommitFileMenuItems()}
+        onClose={() => setCommitFileMenu(null)}
       />
     </div>
   );

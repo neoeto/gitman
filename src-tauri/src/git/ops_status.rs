@@ -225,3 +225,126 @@ pub async fn get_last_commit_message(runner: &GitRunner, repo_path: &Path) -> Ap
         .await?;
     Ok(out.stdout_str().trim_end().to_string())
 }
+
+pub fn add_to_gitignore(repo_path: &Path, pattern: &str) -> AppResult<bool> {
+    let clean = pattern.trim().replace('\\', "/");
+    if clean.is_empty() || clean.contains('\n') || clean.contains('\r') {
+        return Err(crate::error::AppError::InvalidInput(
+            "Invalid .gitignore pattern.".into(),
+        ));
+    }
+
+    let gi_path = repo_path.join(".gitignore");
+    let existing = std::fs::read_to_string(&gi_path).unwrap_or_default();
+    if existing.lines().any(|line| line.trim() == clean) {
+        return Ok(false);
+    }
+
+    let mut next = existing;
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next.push_str(&clean);
+    next.push('\n');
+    std::fs::write(&gi_path, next)?;
+    Ok(true)
+}
+
+pub fn reveal_in_file_manager(repo_path: &Path, relative_path: Option<&str>) -> AppResult<()> {
+    let target = match relative_path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(rel) => {
+            if Path::new(rel).is_absolute()
+                || rel.split(['/', '\\']).any(|seg| seg == "..")
+            {
+                return Err(crate::error::AppError::InvalidInput(
+                    "Invalid relative file path.".into(),
+                ));
+            }
+            let joined = repo_path.join(rel);
+            if joined.exists() {
+                joined
+            } else if let Some(parent) = joined.parent().filter(|p| p.exists()) {
+                parent.to_path_buf()
+            } else {
+                repo_path.to_path_buf()
+            }
+        }
+        None => repo_path.to_path_buf(),
+    };
+
+    if !target.exists() {
+        return Err(crate::error::AppError::Repo(format!(
+            "Path does not exist: {}",
+            target.display()
+        )));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if target.is_file() {
+            cmd.arg("-R").arg(&target);
+        } else {
+            cmd.arg(&target);
+        }
+        crate::git::env::sanitize_child_env_std(&mut cmd);
+        cmd.spawn()?;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("explorer");
+        if target.is_file() {
+            cmd.arg(format!("/select,{}", target.display()));
+        } else {
+            cmd.arg(&target);
+        }
+        crate::git::env::apply_no_window_std(&mut cmd);
+        cmd.spawn()?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let open_dir = if target.is_dir() {
+            target.as_path()
+        } else {
+            target.parent().unwrap_or(repo_path)
+        };
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(open_dir);
+        cmd.spawn()?;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn appends_unique_gitignore_entries() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("gitman-gi-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        assert!(add_to_gitignore(&dir, "dist/output.log").unwrap());
+        // Duplicate is ignored
+        assert!(!add_to_gitignore(&dir, "dist/output.log").unwrap());
+        // Existing file without trailing newline gets newline before append
+        std::fs::write(dir.join(".gitignore"), "*.tmp").unwrap();
+        assert!(add_to_gitignore(&dir, "secret.env").unwrap());
+        let content = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
+        assert_eq!(content, "*.tmp\nsecret.env\n");
+
+        // Rejects invalid patterns
+        assert!(add_to_gitignore(&dir, "   ").is_err());
+        assert!(add_to_gitignore(&dir, "a\nb").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
