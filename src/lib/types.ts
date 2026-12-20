@@ -275,6 +275,24 @@ export interface BlameLine {
   content: string;
 }
 
+export interface FileHistoryEntry {
+  oid: string;
+  shortOid: string;
+  authorName: string;
+  authorEmail: string;
+  authorTime: number;
+  summary: string;
+  body: string;
+  filePath: string;
+  origPath: string | null;
+  status: string;
+}
+
+export interface FileHistoryPage {
+  entries: FileHistoryEntry[];
+  hasMore: boolean;
+}
+
 export interface OperationState {
   kind: "none" | "merge" | "rebase" | "cherry-pick" | "revert" | "bisect";
   message: string | null;

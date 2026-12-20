@@ -53,6 +53,7 @@ import {
   setActiveView,
   setBlameTarget,
   setCompareRequest,
+  setFileHistoryTarget,
   setHistoryAuthor,
   setHistoryFileFilter,
   setHistoryScope,
@@ -900,8 +901,7 @@ export function HistoryView() {
         icon: <History size={13} style={{ color: "var(--accent)" }} />,
         accent: true,
         onSelect: () => {
-          setHistoryFileFilter(m.path);
-          void loadHistory(true);
+          setFileHistoryTarget({ filePath: m.path, initialOid: m.oid });
         },
       },
       {

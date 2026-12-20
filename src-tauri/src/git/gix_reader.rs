@@ -658,6 +658,121 @@ pub struct BlameLine {
     pub content: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHistoryEntry {
+    pub oid: String,
+    pub short_oid: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub author_time: i64,
+    pub summary: String,
+    pub body: String,
+    pub file_path: String,
+    pub orig_path: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHistoryPage {
+    pub entries: Vec<FileHistoryEntry>,
+    pub has_more: bool,
+}
+
+pub async fn get_file_history(
+    runner: &GitRunner,
+    repo_path: &Path,
+    file_path: &str,
+    limit: usize,
+    skip: usize,
+) -> AppResult<FileHistoryPage> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("File path cannot be empty.".into()));
+    }
+    let lim = limit.clamp(1, 500);
+    // Note: `git log --follow` does not switch pathspecs across skipped rename commits
+    // when `--skip` is passed to git, so we fetch up to `skip + lim + 1` and slice in Rust.
+    let take = skip.saturating_add(lim).saturating_add(1);
+
+    let out = runner
+        .run_args(
+            repo_path,
+            vec![
+                "log".into(),
+                "--follow".into(),
+                "--name-status".into(),
+                "-z".into(),
+                format!("-n{take}"),
+                "--format=%x1e%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%b".into(),
+                "--".into(),
+                trimmed.to_string(),
+            ],
+        )
+        .await?;
+
+    let mut entries = Vec::new();
+    for raw_rec in out.stdout.split(|b| *b == 0x1e).filter(|r| !r.is_empty()) {
+        let parts: Vec<&[u8]> = raw_rec.split(|b| *b == 0).collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let header = String::from_utf8_lossy(parts[0]);
+        let fields: Vec<&str> = header.splitn(7, '\x1f').collect();
+        if fields.len() < 6 {
+            continue;
+        }
+
+        let status_raw = parts
+            .get(1)
+            .map(|b| String::from_utf8_lossy(b).trim().to_string())
+            .unwrap_or_else(|| "M".into());
+        let status_char = status_raw.chars().next().unwrap_or('M').to_string();
+
+        let (resolved_path, orig_path) = if status_char == "R" || status_char == "C" {
+            let orig = parts
+                .get(2)
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .filter(|s| !s.is_empty());
+            let new_p = parts
+                .get(3)
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| trimmed.to_string());
+            (new_p, orig)
+        } else {
+            let cur_p = parts
+                .get(2)
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| trimmed.to_string());
+            (cur_p, None)
+        };
+
+        entries.push(FileHistoryEntry {
+            oid: fields[0].to_string(),
+            short_oid: fields[1].to_string(),
+            author_name: fields[2].to_string(),
+            author_email: fields[3].to_string(),
+            author_time: fields[4].parse().unwrap_or(0),
+            summary: fields[5].to_string(),
+            body: fields.get(6).copied().unwrap_or("").trim().to_string(),
+            file_path: resolved_path,
+            orig_path,
+            status: status_char,
+        });
+    }
+
+    let mut sliced: Vec<FileHistoryEntry> = entries.into_iter().skip(skip).collect();
+    let has_more = sliced.len() > lim;
+    sliced.truncate(lim);
+    Ok(FileHistoryPage {
+        entries: sliced,
+        has_more,
+    })
+}
+
 pub async fn get_file_blame(
     runner: &GitRunner,
     repo_path: &Path,

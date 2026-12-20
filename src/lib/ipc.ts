@@ -7,6 +7,7 @@ import type {
   ConflictContent,
   DropCommitsResult,
   EditCommitMessageInfo,
+  FileHistoryPage,
   GitEnvInfo,
   GraphRow,
   HistoryPage,
@@ -198,6 +199,8 @@ export const ipc = {
     }),
   getBlame: (repoPath: string, filePath: string, rev?: string | null) =>
     invoke<BlameLine[]>("get_blame", { repoPath, filePath, rev: rev ?? null }),
+  getFileHistory: (repoPath: string, filePath: string, limit = 100, skip = 0) =>
+    invoke<FileHistoryPage>("get_file_history", { repoPath, filePath, limit, skip }),
   readFileContent: (repoPath: string, filePath: string, rev?: string | null) =>
     invoke<string>("read_file_content", { repoPath, filePath, rev: rev ?? null }),
 

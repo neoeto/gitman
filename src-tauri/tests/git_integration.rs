@@ -1,6 +1,7 @@
 use gitman_lib::git::env::discover_git;
 use gitman_lib::git::gix_reader::{
-    compare_commits, get_compare_file_diff, inspect_repo_dirs, load_history_page, HistoryQuery,
+    compare_commits, get_compare_file_diff, get_file_history, inspect_repo_dirs,
+    load_history_page, HistoryQuery,
 };
 use gitman_lib::git::ops_conflict::{detect_operation_state, get_conflict_content, resolve_conflict};
 use gitman_lib::git::ops_rebase::{
@@ -812,6 +813,66 @@ async fn history_pickaxe_and_diff_regex_search() {
     )
     .await
     .is_err());
+
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn file_history_tracks_renames_and_pagination() {
+    let repo = temp_repo_dir("file-history");
+    let runner = init_repo_with_commit(&repo).await;
+
+    std::fs::write(repo.join("alpha.txt"), "alpha-a\nalpha-b\nalpha-c\nalpha-d\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "create alpha", false, false, true)
+        .await
+        .unwrap();
+
+    std::fs::write(repo.join("alpha.txt"), "alpha-a\nalpha-b2\nalpha-c\nalpha-d\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "edit alpha", false, false, true)
+        .await
+        .unwrap();
+
+    std::fs::rename(repo.join("alpha.txt"), repo.join("beta.txt")).unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "rename alpha to beta", false, false, true)
+        .await
+        .unwrap();
+
+    std::fs::write(
+        repo.join("beta.txt"),
+        "alpha-a\nalpha-b2\nalpha-c3\nalpha-d\n",
+    )
+    .unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "edit beta", false, false, true)
+        .await
+        .unwrap();
+
+    let page1 = get_file_history(&runner, &repo, "beta.txt", 2, 0)
+        .await
+        .unwrap();
+    assert!(page1.has_more);
+    assert_eq!(page1.entries.len(), 2);
+    assert_eq!(page1.entries[0].summary, "edit beta");
+    assert_eq!(page1.entries[0].status, "M");
+    assert_eq!(page1.entries[0].file_path, "beta.txt");
+    assert_eq!(page1.entries[1].summary, "rename alpha to beta");
+    assert_eq!(page1.entries[1].status, "R");
+    assert_eq!(page1.entries[1].orig_path.as_deref(), Some("alpha.txt"));
+    assert_eq!(page1.entries[1].file_path, "beta.txt");
+
+    let page2 = get_file_history(&runner, &repo, "beta.txt", 10, 2)
+        .await
+        .unwrap();
+    assert!(!page2.has_more);
+    assert_eq!(page2.entries.len(), 2);
+    assert_eq!(page2.entries[0].summary, "edit alpha");
+    assert_eq!(page2.entries[0].file_path, "alpha.txt");
+    assert_eq!(page2.entries[1].summary, "create alpha");
+    assert_eq!(page2.entries[1].status, "A");
+    assert_eq!(page2.entries[1].file_path, "alpha.txt");
 
     let _ = std::fs::remove_dir_all(&repo);
 }

@@ -45,6 +45,7 @@ import { AddWorktreeModal } from "@/components/worktree/AddWorktreeModal";
 import { CloneModal } from "@/components/repo/CloneModal";
 import { RemoteManagerModal } from "@/components/repo/RemoteManagerModal";
 import { BlameModal } from "@/components/diff/BlameModal";
+import { FileHistoryModal } from "@/components/diff/FileHistoryModal";
 import { CommandPalette } from "@/components/common/CommandPalette";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
 import { SettingsModal } from "@/components/common/SettingsModal";
@@ -372,6 +373,7 @@ export default function App() {
       <AddWorktreeModal />
       <InteractiveRebaseModal />
       <BlameModal />
+      <FileHistoryModal />
       <DialogHost />
       <ToastHost />
     </div>

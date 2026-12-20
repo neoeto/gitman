@@ -5,7 +5,15 @@ import { ipc } from "@/lib/ipc";
 import { formatRelativeTime, getCachedLanguage, loadLanguage } from "@/lib/langLoader";
 import { highlightCodeLines } from "@/lib/syntaxHighlight";
 import type { BlameLine } from "@/lib/types";
-import { activeRepoPath, blameTarget, handleError, prefs, setBlameTarget, t } from "@/stores/appStore";
+import {
+  activeRepoPath,
+  blameTarget,
+  handleError,
+  prefs,
+  setBlameTarget,
+  setFileHistoryTarget,
+  t,
+} from "@/stores/appStore";
 import { HighlightedLine } from "@/components/common/HighlightedLine";
 
 export function BlameModal() {
@@ -77,9 +85,23 @@ export function BlameModal() {
                 <span>{t("blame")}:</span>
                 <span class="font-mono text-[12.5px] opacity-80">{tgt().filePath}</span>
               </div>
-              <button class="glass-btn !p-1" onClick={() => setBlameTarget(null)}>
-                <X size={14} />
-              </button>
+              <div class="flex items-center gap-1.5">
+                <button
+                  class="glass-btn !py-1 !px-2 text-[11px]"
+                  onClick={() => {
+                    const fp = tgt().filePath;
+                    const rev = tgt().rev ?? null;
+                    setBlameTarget(null);
+                    setFileHistoryTarget({ filePath: fp, initialOid: rev });
+                  }}
+                >
+                  <History size={11} />
+                  <span>{t("fileHistory")}</span>
+                </button>
+                <button class="glass-btn !p-1" onClick={() => setBlameTarget(null)}>
+                  <X size={14} />
+                </button>
+              </div>
             </div>
             <div class="flex-1 overflow-auto font-mono select-text" style={{ "font-size": `${prefs().fontSize}px` }}>
               <Show when={loading()}>

@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { Language } from "@codemirror/language";
-import { Columns2, Eye, History, Rows3, Undo2, Plus, Minus } from "lucide-solid";
+import { Columns2, Eye, FileSearch, History, Rows3, Undo2, Plus, Minus } from "lucide-solid";
 import { getCachedLanguage, loadLanguage } from "@/lib/langLoader";
 import { highlightDiffHunks } from "@/lib/syntaxHighlight";
 import type { ParsedDiff } from "@/lib/types";
-import { prefs, setBlameTarget, t, updatePrefs } from "@/stores/appStore";
+import { prefs, setBlameTarget, setFileHistoryTarget, t, updatePrefs } from "@/stores/appStore";
 import { HighlightedLine } from "@/components/common/HighlightedLine";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
 import {
@@ -21,6 +21,7 @@ interface HunkDiffViewerProps {
   interactive?: boolean;
   staged?: boolean;
   blameRev?: string | null;
+  hideFileHistory?: boolean;
   onHunkAction?: (
     hunkIndex: number,
     lineIndices: number[],
@@ -144,6 +145,21 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                 >
                   {prefs().diffMode === "unified" ? <Columns2 size={11} /> : <Rows3 size={11} />}
                 </button>
+                <Show when={!props.hideFileHistory}>
+                  <button
+                    class="glass-btn !py-0.5 !px-2 text-[11px]"
+                    onClick={() =>
+                      setFileHistoryTarget({
+                        filePath: d().filePath,
+                        initialOid: props.blameRev ?? null,
+                      })
+                    }
+                    title={t("fileHistory")}
+                  >
+                    <History size={11} />
+                    <span>{t("fileHistory")}</span>
+                  </button>
+                </Show>
                 <button
                   class="glass-btn !py-0.5 !px-2 text-[11px]"
                   onClick={() =>
@@ -151,7 +167,7 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                   }
                   title={t("blame")}
                 >
-                  <History size={11} />
+                  <FileSearch size={11} />
                   <span>{t("blame")}</span>
                 </button>
               </div>

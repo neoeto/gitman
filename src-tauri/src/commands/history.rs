@@ -1,8 +1,9 @@
 use crate::error::AppResult;
 use crate::git::gix_reader::{
     compare_commits as compare_commits_impl, get_commit_detail,
-    get_compare_file_diff as get_compare_file_diff_impl, get_file_blame, load_history_page,
-    BlameLine, CommitComparison, CommitDetail, HistoryPage, HistoryQuery,
+    get_compare_file_diff as get_compare_file_diff_impl, get_file_blame,
+    get_file_history as get_file_history_impl, load_history_page, BlameLine, CommitComparison,
+    CommitDetail, FileHistoryPage, HistoryPage, HistoryQuery,
 };
 use crate::git::ops_worktree::list_worktrees;
 use crate::git::parse::ParsedDiff;
@@ -101,6 +102,18 @@ pub async fn get_blame(
 ) -> AppResult<Vec<BlameLine>> {
     let runner = state.runner()?;
     get_file_blame(&runner, Path::new(&repo_path), &file_path, rev.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn get_file_history(
+    state: State<'_, AppState>,
+    repo_path: String,
+    file_path: String,
+    limit: usize,
+    skip: usize,
+) -> AppResult<FileHistoryPage> {
+    let runner = state.runner()?;
+    get_file_history_impl(&runner, Path::new(&repo_path), &file_path, limit, skip).await
 }
 
 #[tauri::command]

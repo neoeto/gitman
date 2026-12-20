@@ -39,7 +39,7 @@ import {
   setActiveConflictFile,
   setActiveView,
   setBlameTarget,
-  setHistoryFileFilter,
+  setFileHistoryTarget,
   t,
 } from "@/stores/appStore";
 import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
@@ -247,9 +247,7 @@ export function ChangesView() {
   };
 
   const openFileHistory = (filePath: string) => {
-    setHistoryFileFilter(filePath);
-    setActiveView("history");
-    void loadHistory(true);
+    setFileHistoryTarget({ filePath });
   };
 
   const buildFileMenuItems = (): ContextMenuEntry[] => {

@@ -96,6 +96,10 @@ export const [addWtModalOpen, setAddWtModalOpen] = createSignal(false);
 export const [remotesModal, setRemotesModal] = createSignal<RemotesModalState>(null);
 export const [rebaseModalOnto, setRebaseModalOnto] = createSignal<string | null>(null);
 export const [blameTarget, setBlameTarget] = createSignal<{ filePath: string; rev?: string | null } | null>(null);
+export const [fileHistoryTarget, setFileHistoryTarget] = createSignal<{
+  filePath: string;
+  initialOid?: string | null;
+} | null>(null);
 export interface CompareRequest {
   seq: number;
   baseRev?: string;
@@ -265,13 +269,17 @@ export async function initApp() {
           cloneModalOpen() ||
           addWtModalOpen() ||
           remotesModal() !== null ||
-          rebaseModalOnto() !== null;
+          rebaseModalOnto() !== null ||
+          blameTarget() !== null ||
+          fileHistoryTarget() !== null;
         setPaletteOpen(false);
         setSettingsOpen(false);
         setCloneModalOpen(false);
         setAddWtModalOpen(false);
         setRemotesModal(null);
         setRebaseModalOnto(null);
+        setBlameTarget(null);
+        setFileHistoryTarget(null);
         if (!hadModal && conflictMaximized()) {
           setConflictMaximized(false);
         }
