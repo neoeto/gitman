@@ -1,13 +1,46 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import type { Language } from "@codemirror/language";
 import { History, X } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
-import { formatRelativeTime } from "@/lib/langLoader";
+import { formatRelativeTime, getCachedLanguage, loadLanguage } from "@/lib/langLoader";
+import { highlightCodeLines } from "@/lib/syntaxHighlight";
 import type { BlameLine } from "@/lib/types";
 import { activeRepoPath, blameTarget, handleError, prefs, setBlameTarget, t } from "@/stores/appStore";
+import { HighlightedLine } from "@/components/common/HighlightedLine";
 
 export function BlameModal() {
   const [lines, setLines] = createSignal<BlameLine[]>([]);
   const [loading, setLoading] = createSignal(false);
+  const [syntaxLang, setSyntaxLang] = createSignal<Language | null>(null);
+  let langLoadSeq = 0;
+
+  createEffect(() => {
+    const filePath = blameTarget()?.filePath;
+    const seq = ++langLoadSeq;
+    if (!filePath) {
+      setSyntaxLang(null);
+      return;
+    }
+    const cached = getCachedLanguage(filePath);
+    if (cached !== undefined) {
+      setSyntaxLang(cached);
+      return;
+    }
+    setSyntaxLang(null);
+    void loadLanguage(filePath).then((lang) => {
+      if (seq === langLoadSeq) {
+        setSyntaxLang(lang);
+      }
+    });
+  });
+
+  const highlightedLines = createMemo(() => {
+    const list = lines();
+    if (list.length === 0) return [];
+    const lang = syntaxLang();
+    if (!lang) return [];
+    return highlightCodeLines(list.map((l) => l.content).join("\n"), lang);
+  });
 
   createEffect(async () => {
     const tgt = blameTarget();
@@ -75,7 +108,12 @@ export function BlameModal() {
                               </Show>
                             </td>
                             <td class="w-10 px-2 text-right opacity-45 select-none">{line.lineNo}</td>
-                            <td class="whitespace-pre pr-4">{line.content}</td>
+                            <td class="whitespace-pre pr-4 text-[var(--text-primary)]">
+                              <HighlightedLine
+                                tokens={highlightedLines()[idx()]}
+                                fallback={line.content}
+                              />
+                            </td>
                           </tr>
                         );
                       }}

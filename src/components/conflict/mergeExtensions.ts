@@ -1,9 +1,4 @@
 import { invertedEffects } from "@codemirror/commands";
-import {
-  defaultHighlightStyle,
-  HighlightStyle,
-  syntaxHighlighting,
-} from "@codemirror/language";
 import { presentableDiff } from "@codemirror/merge";
 import {
   RangeSetBuilder,
@@ -26,6 +21,9 @@ import type {
   MergeRegionKind,
   RegionStatus,
 } from "@/lib/merge3";
+import { createAdaptiveSyntaxHighlighting } from "@/lib/syntaxHighlight";
+
+export { createAdaptiveSyntaxHighlighting };
 
 export interface LiveRegion {
   id: number;
@@ -566,38 +564,50 @@ export function createMergeDecorationsExtension(
   );
 }
 
-const SYNTAX_COLOR_BY_SPEC_INDEX: Record<number, { color?: string; fontStyle?: string; fontWeight?: string }> = {
-  0: { color: "var(--syn-meta)" },
-  6: { color: "var(--syn-keyword)", fontWeight: "500" },
-  7: { color: "var(--syn-atom)" },
-  8: { color: "var(--syn-number)" },
-  9: { color: "var(--syn-string)" },
-  10: { color: "var(--syn-regexp)" },
-  11: { color: "var(--syn-def)" },
-  12: { color: "var(--syn-var)" },
-  13: { color: "var(--syn-type)" },
-  14: { color: "var(--syn-class)" },
-  15: { color: "var(--syn-func)" },
-  16: { color: "var(--syn-prop)" },
-  17: { color: "var(--syn-comment)", fontStyle: "italic" },
-  18: { color: "var(--danger)" },
-};
+export function createRawConflictMarkersDecoration(): Extension {
+  const oursMarkerDeco = Decoration.line({
+    attributes: {
+      style:
+        "background: var(--ours-bg-active); box-shadow: inset 3px 0 0 var(--ours-border); font-weight: 600;",
+    },
+  });
+  const baseMarkerDeco = Decoration.line({
+    attributes: {
+      style:
+        "background: var(--diff-hunk-bg); box-shadow: inset 3px 0 0 var(--text-muted); font-weight: 600;",
+    },
+  });
+  const sepMarkerDeco = Decoration.line({
+    attributes: {
+      style:
+        "background: var(--conflict-bg-active); box-shadow: inset 3px 0 0 var(--conflict-border); font-weight: 600;",
+    },
+  });
+  const theirsMarkerDeco = Decoration.line({
+    attributes: {
+      style:
+        "background: var(--theirs-bg-active); box-shadow: inset 3px 0 0 var(--theirs-border); font-weight: 600;",
+    },
+  });
 
-const adaptiveHighlightStyle = HighlightStyle.define(
-  defaultHighlightStyle.specs.map((spec, idx) => {
-    const mapped = SYNTAX_COLOR_BY_SPEC_INDEX[idx];
-    if (!mapped) return spec;
-    return {
-      ...spec,
-      ...(mapped.color ? { color: mapped.color } : {}),
-      ...(mapped.fontStyle ? { fontStyle: mapped.fontStyle } : {}),
-      ...(mapped.fontWeight ? { fontWeight: mapped.fontWeight } : {}),
-    };
-  })
-);
-
-export function createAdaptiveSyntaxHighlighting(): Extension {
-  return syntaxHighlighting(adaptiveHighlightStyle, { fallback: true });
+  return EditorView.decorations.compute(["doc"], (state) => {
+    const builder = new RangeSetBuilder<Decoration>();
+    const doc = state.doc;
+    for (let ln = 1; ln <= doc.lines; ln++) {
+      const line = doc.line(ln);
+      const text = line.text;
+      if (text.startsWith("<<<<<<<")) {
+        builder.add(line.from, line.from, oursMarkerDeco);
+      } else if (text.startsWith("|||||||")) {
+        builder.add(line.from, line.from, baseMarkerDeco);
+      } else if (text.startsWith("=======")) {
+        builder.add(line.from, line.from, sepMarkerDeco);
+      } else if (text.startsWith(">>>>>>>")) {
+        builder.add(line.from, line.from, theirsMarkerDeco);
+      }
+    }
+    return builder.finish();
+  });
 }
 
 export function createMergeEditorTheme(fontSize: number): Extension {

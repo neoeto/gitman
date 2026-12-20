@@ -70,7 +70,7 @@
   --intraline-ours: rgba(2, 132, 199, 0.26);
   --intraline-theirs: rgba(124, 58, 237, 0.26);
 
-  /* CodeMirror syntax highlighting (IntelliJ Light inspired) */
+  /* CodeMirror & unified syntax highlighting (IntelliJ Light inspired) */
   --syn-keyword: #0033b3;
   --syn-atom: #1750eb;
   --syn-number: #1750eb;
@@ -82,6 +82,9 @@
   --syn-class: #00627a;
   --syn-func: #00627a;
   --syn-prop: #871094;
+  --syn-tag: #0033b3;
+  --syn-attr: #174ad4;
+  --syn-operator: #475569;
   --syn-comment: #8c8c8c;
   --syn-meta: #9e880d;
 
@@ -185,7 +188,7 @@
   --intraline-ours: rgba(56, 189, 248, 0.32);
   --intraline-theirs: rgba(192, 132, 252, 0.32);
 
-  /* CodeMirror syntax highlighting (IntelliJ Darcula / Islands Dark inspired) */
+  /* CodeMirror & unified syntax highlighting (IntelliJ Darcula / Islands Dark inspired) */
   --syn-keyword: #cf8e6d;
   --syn-atom: #cf8e6d;
   --syn-number: #2aacb8;
@@ -197,6 +200,9 @@
   --syn-class: #57aaf7;
   --syn-func: #56a8f5;
   --syn-prop: #c77dbb;
+  --syn-tag: #d5b778;
+  --syn-attr: #bababa;
+  --syn-operator: #94a3b8;
   --syn-comment: #7a7e85;
   --syn-meta: #b3ae60;
 
@@ -993,6 +999,110 @@ body.is-resizing-row,
 body.is-resizing-row * {
   cursor: row-resize !important;
   user-select: none !important;
+}
+
+/* ============================================================
+ * Unified Syntax Highlighting Tokens (Diff, Blame, Code Views)
+ * Automatically adapts to Light / Dark theme via --syn-* vars.
+ * ============================================================ */
+.tok-keyword {
+  color: var(--syn-keyword);
+  font-weight: 500;
+}
+
+.tok-atom {
+  color: var(--syn-atom);
+}
+
+.tok-number {
+  color: var(--syn-number);
+}
+
+.tok-string {
+  color: var(--syn-string);
+}
+
+.tok-regexp {
+  color: var(--syn-regexp);
+}
+
+.tok-def {
+  color: var(--syn-def);
+}
+
+.tok-var {
+  color: var(--syn-var);
+}
+
+.tok-type {
+  color: var(--syn-type);
+}
+
+.tok-class {
+  color: var(--syn-class);
+}
+
+.tok-func {
+  color: var(--syn-func);
+}
+
+.tok-prop {
+  color: var(--syn-prop);
+}
+
+.tok-tag {
+  color: var(--syn-tag);
+}
+
+.tok-attr {
+  color: var(--syn-attr);
+}
+
+.tok-operator {
+  color: var(--syn-operator);
+}
+
+.tok-comment {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+
+.tok-meta {
+  color: var(--syn-meta);
+}
+
+.tok-heading {
+  color: var(--syn-keyword);
+  font-weight: 700;
+}
+
+.tok-emphasis {
+  font-style: italic;
+}
+
+.tok-strong {
+  font-weight: 700;
+}
+
+.tok-strikethrough {
+  text-decoration: line-through;
+}
+
+.tok-link {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.tok-inserted {
+  color: var(--success);
+}
+
+.tok-deleted {
+  color: var(--danger);
+}
+
+.tok-invalid {
+  color: var(--danger);
 }
 
 @media (prefers-reduced-motion: reduce) {

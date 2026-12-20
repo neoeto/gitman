@@ -38,7 +38,12 @@ import {
   redo,
   undo,
 } from "@codemirror/commands";
-import { EditorState, type Extension, type StateField } from "@codemirror/state";
+import {
+  Compartment,
+  EditorState,
+  type Extension,
+  type StateField,
+} from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { ipc } from "@/lib/ipc";
 import { loadLanguageExtension } from "@/lib/langLoader";
@@ -80,6 +85,7 @@ import {
   createMergeEditorTheme,
   createMergeHistoryInverter,
   createMergeRegionsField,
+  createRawConflictMarkersDecoration,
   getLinesFromDoc,
   measureRegionY,
   replaceRegionsEffect,
@@ -133,12 +139,16 @@ export function ConflictView() {
   let centerHost: HTMLDivElement | undefined;
   let rightHost: HTMLDivElement | undefined;
   let rawHost: HTMLDivElement | undefined;
+  let baseHost: HTMLDivElement | undefined;
   let mergeContainer: HTMLDivElement | undefined;
 
   let leftView: EditorView | undefined;
   let centerView: EditorView | undefined;
   let rightView: EditorView | undefined;
   let rawView: EditorView | undefined;
+  let baseView: EditorView | undefined;
+
+  const themeCompartment = new Compartment();
 
   let leftRegionsField: StateField<LiveRegion[]> | undefined;
   let centerRegionsField: StateField<LiveRegion[]> | undefined;
@@ -146,6 +156,8 @@ export function ConflictView() {
 
   let loadedFileKey = "";
   let loadSeq = 0;
+  let baseLoadedKey = "";
+  let baseSeq = 0;
   let resizeObserver: ResizeObserver | undefined;
   let geometryRaf = 0;
   let scrollAnimRaf = 0;
@@ -212,6 +224,12 @@ export function ConflictView() {
     rawView = undefined;
   };
 
+  const destroyBaseView = () => {
+    baseView?.destroy();
+    baseView = undefined;
+    baseLoadedKey = "";
+  };
+
   const cancelScrollAnim = () => {
     if (scrollAnimRaf) {
       cancelAnimationFrame(scrollAnimRaf);
@@ -222,6 +240,7 @@ export function ConflictView() {
   const destroyAllViews = () => {
     destroyThreeWayViews();
     destroyRawView();
+    destroyBaseView();
     cancelScrollAnim();
     if (geometryRaf) {
       cancelAnimationFrame(geometryRaf);
@@ -669,7 +688,7 @@ export function ConflictView() {
     const langExt = await loadLanguageExtension(c.path);
     if (token !== loadSeq || !leftHost || !centerHost || !rightHost) return;
 
-    const themeExt = createMergeEditorTheme(prefs().fontSize);
+    const themeExt = themeCompartment.of(createMergeEditorTheme(prefs().fontSize));
     const highlightExt = createAdaptiveSyntaxHighlighting();
     const makeCommon = (extra: Extension[]): Extension[] => {
       const arr: Extension[] = [lineNumbers(), themeExt, highlightExt, ...extra];
@@ -789,8 +808,9 @@ export function ConflictView() {
       lineNumbers(),
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
-      createMergeEditorTheme(prefs().fontSize),
+      themeCompartment.of(createMergeEditorTheme(prefs().fontSize)),
       createAdaptiveSyntaxHighlighting(),
+      createRawConflictMarkersDecoration(),
       EditorView.updateListener.of((u) => {
         if (u.docChanged) {
           rawSyncingFromEditor = true;
@@ -806,6 +826,65 @@ export function ConflictView() {
       parent: rawHost,
     });
   };
+
+  const mountBaseEditor = async (
+    filePath: string,
+    baseText: string,
+    key: string,
+    token: number
+  ) => {
+    destroyBaseView();
+    await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    if (token !== baseSeq || !baseHost) return;
+    const langExt = await loadLanguageExtension(filePath);
+    if (token !== baseSeq || !baseHost) return;
+
+    const extensions: Extension[] = [
+      lineNumbers(),
+      EditorState.readOnly.of(true),
+      keymap.of(defaultKeymap),
+      themeCompartment.of(createMergeEditorTheme(prefs().fontSize)),
+      createAdaptiveSyntaxHighlighting(),
+    ];
+    if (langExt) extensions.push(langExt);
+
+    baseView = new EditorView({
+      state: EditorState.create({ doc: baseText, extensions }),
+      parent: baseHost,
+    });
+    baseLoadedKey = key;
+  };
+
+  // Lazily mount syntax-highlighted read-only CM6 viewer for Base Ancestor drawer
+  createEffect(() => {
+    const c = content();
+    const phase = baseDrawerPhase();
+    if (!c || c.isBinary || !c.hasBase || phase === "closed") {
+      baseSeq++;
+      destroyBaseView();
+      return;
+    }
+    if (phase === "closing") return;
+    const key = `${loadedFileKey}::${c.path}::${c.base.length}`;
+    if (baseView && baseLoadedKey === key) return;
+    const token = ++baseSeq;
+    void mountBaseEditor(c.path, c.base, key, token);
+  });
+
+  // Keep all mounted CodeMirror editors synced with Settings > Code Font Size
+  let prevFontSize = prefs().fontSize;
+  createEffect(() => {
+    const size = prefs().fontSize;
+    if (size === prevFontSize) return;
+    prevFontSize = size;
+    const eff = themeCompartment.reconfigure(createMergeEditorTheme(size));
+    leftView?.dispatch({ effects: eff });
+    centerView?.dispatch({ effects: eff });
+    rightView?.dispatch({ effects: eff });
+    rawView?.dispatch({ effects: eff });
+    baseView?.dispatch({ effects: eff });
+    scheduleGeometryUpdate();
+  });
 
   const loadFile = async (filePath: string, force = false) => {
     const repo = activeRepoPath();
@@ -2194,9 +2273,9 @@ export function ConflictView() {
                         </button>
                       </div>
                     </div>
-                    <pre class="flex-1 overflow-auto p-2.5 font-mono text-[11.5px] opacity-85 select-text">
-                      {c().base}
-                    </pre>
+                    <div class="relative min-h-0 flex-1 overflow-hidden">
+                      <div ref={baseHost} class="h-full w-full" />
+                    </div>
                   </div>
                 </Show>
                 </div>
