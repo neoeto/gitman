@@ -1,12 +1,16 @@
 import {
   Copy,
+  FileDown,
   FileText,
   GitBranch,
   GitCommitHorizontal,
   GitCompareArrows,
+  GitMerge,
   Layers,
   Pencil,
   RotateCcw,
+  Tag,
+  Trash2,
   Undo2,
 } from "lucide-solid";
 import type { GraphRow } from "@/lib/types";
@@ -15,6 +19,8 @@ import { ContextMenu, type ContextMenuEntry } from "@/components/common/ContextM
 
 export interface CommitContextMenuState {
   row: GraphRow;
+  /** Non-empty (>1) when right-clicking a row that is part of a multi-selection (oldest-first) */
+  selectedRows: GraphRow[];
   x: number;
   y: number;
 }
@@ -25,6 +31,7 @@ interface CommitContextMenuProps {
   compareBaseOid: string | null;
   onClose: () => void;
   onEditMessage: (row: GraphRow) => void;
+  onCreateTag: (row: GraphRow) => void;
   onCopyHash: (row: GraphRow) => void;
   onCopyMessage: (row: GraphRow) => void;
   onCompareStart: (row: GraphRow) => void;
@@ -34,12 +41,73 @@ interface CommitContextMenuProps {
   onRevert: (row: GraphRow) => void;
   onInteractiveRebase: (row: GraphRow) => void;
   onReset: (row: GraphRow) => void;
+  onExportPatch: (rows: GraphRow[]) => void;
+  onDropCommits: (rows: GraphRow[]) => void;
+  onSquashCommits: (rows: GraphRow[]) => void;
+  onBatchCherryPick: (rows: GraphRow[]) => void;
+  onCompareTwo: (base: GraphRow, target: GraphRow) => void;
+  onCopySelectedHashes: (rows: GraphRow[]) => void;
 }
 
 export function CommitContextMenu(props: CommitContextMenuProps) {
+  const isMulti = () => (props.menu?.selectedRows.length ?? 0) >= 2;
+
   const buildItems = (): ContextMenuEntry[] => {
     const m = props.menu;
     if (!m) return [];
+
+    if (m.selectedRows.length >= 2) {
+      const rows = m.selectedRows;
+      const count = String(rows.length);
+      const items: ContextMenuEntry[] = [
+        {
+          kind: "item",
+          label: `${t("squashCommits")} (${count})`,
+          icon: <GitMerge size={13} style={{ color: "var(--purple)" }} />,
+          accent: true,
+          onSelect: () => props.onSquashCommits(rows),
+        },
+      ];
+      if (rows.length === 2) {
+        items.push({
+          kind: "item",
+          label: t("compareCommits"),
+          icon: <GitCompareArrows size={13} style={{ color: "var(--accent)" }} />,
+          onSelect: () => props.onCompareTwo(rows[0], rows[1]),
+        });
+      }
+      items.push(
+        {
+          kind: "item",
+          label: t("batchCherryPick").replace("{count}", count),
+          icon: <GitCommitHorizontal size={13} class="opacity-75" />,
+          onSelect: () => props.onBatchCherryPick(rows),
+        },
+        {
+          kind: "item",
+          label: `${t("exportPatch")} (${count})`,
+          icon: <FileDown size={13} class="opacity-75" />,
+          onSelect: () => props.onExportPatch(rows),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("copySelectedHashes"),
+          icon: <Copy size={13} class="opacity-75" />,
+          onSelect: () => props.onCopySelectedHashes(rows),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: `${t("dropCommits")} (${count})`,
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => props.onDropCommits(rows),
+        }
+      );
+      return items;
+    }
+
     const row = m.row;
     const items: ContextMenuEntry[] = [
       {
@@ -89,6 +157,19 @@ export function CommitContextMenu(props: CommitContextMenuProps) {
       },
       {
         kind: "item",
+        label: t("createTagAtCommit"),
+        icon: <Tag size={13} style={{ color: "var(--warning)" }} />,
+        onSelect: () => props.onCreateTag(row),
+      },
+      {
+        kind: "item",
+        label: t("exportPatch"),
+        icon: <FileDown size={13} class="opacity-75" />,
+        onSelect: () => props.onExportPatch([row]),
+      },
+      { kind: "separator" },
+      {
+        kind: "item",
         label: t("cherryPick"),
         icon: <GitCommitHorizontal size={13} class="opacity-75" />,
         onSelect: () => props.onCherryPick(row),
@@ -108,6 +189,13 @@ export function CommitContextMenu(props: CommitContextMenuProps) {
       { kind: "separator" },
       {
         kind: "item",
+        label: t("dropCommit"),
+        icon: <Trash2 size={13} />,
+        danger: true,
+        onSelect: () => props.onDropCommits([row]),
+      },
+      {
+        kind: "item",
         label: t("reset"),
         icon: <RotateCcw size={13} />,
         danger: true,
@@ -125,7 +213,16 @@ export function CommitContextMenu(props: CommitContextMenuProps) {
       y={props.menu?.y ?? 0}
       header={
         props.menu
-          ? { badge: props.menu.row.shortOid, title: props.menu.row.summary }
+          ? isMulti()
+            ? {
+                badge: `${props.menu.selectedRows.length}x`,
+                badgeColor: "var(--purple)",
+                title: t("selectedCommitsCount").replace(
+                  "{count}",
+                  String(props.menu.selectedRows.length)
+                ),
+              }
+            : { badge: props.menu.row.shortOid, title: props.menu.row.summary }
           : undefined
       }
       items={buildItems()}

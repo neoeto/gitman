@@ -1,5 +1,8 @@
 use crate::error::AppResult;
-use crate::git::ops_rebase::{self, EditCommitMessageInfo, RebaseStep, RewordCommitResult};
+use crate::git::ops_rebase::{
+    self, DropCommitsResult, EditCommitMessageInfo, RebaseStep, RewordCommitResult,
+    SquashCommitsResult,
+};
 use crate::git::parse::ReflogEntry;
 use crate::state::AppState;
 use std::path::Path;
@@ -112,4 +115,54 @@ pub async fn reword_commit(
     let lock = state.locks.worktree_lock(Path::new(&repo_path));
     let _g = lock.lock().await;
     ops_rebase::reword_commit(&runner, Path::new(&repo_path), &oid, &message).await
+}
+
+#[tauri::command]
+pub async fn squash_commits(
+    state: State<'_, AppState>,
+    repo_path: String,
+    oids: Vec<String>,
+    message: String,
+) -> AppResult<SquashCommitsResult> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::squash_commits(&runner, Path::new(&repo_path), &oids, &message).await
+}
+
+#[tauri::command]
+pub async fn drop_commits(
+    state: State<'_, AppState>,
+    repo_path: String,
+    oids: Vec<String>,
+) -> AppResult<DropCommitsResult> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::drop_commits(&runner, Path::new(&repo_path), &oids).await
+}
+
+#[tauri::command]
+pub async fn export_patch(
+    state: State<'_, AppState>,
+    repo_path: String,
+    oids: Vec<String>,
+    output_path: String,
+) -> AppResult<usize> {
+    let runner = state.runner()?;
+    ops_rebase::export_patch(&runner, Path::new(&repo_path), &oids, Path::new(&output_path)).await
+}
+
+#[tauri::command]
+pub async fn apply_patch(
+    state: State<'_, AppState>,
+    repo_path: String,
+    patch_path: String,
+    as_commits: bool,
+) -> AppResult<String> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::apply_patch(&runner, Path::new(&repo_path), Path::new(&patch_path), as_commits)
+        .await
 }

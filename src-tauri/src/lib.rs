@@ -115,6 +115,10 @@ pub fn run() {
             commands::rebase::get_reflog,
             commands::rebase::inspect_edit_commit_message,
             commands::rebase::reword_commit,
+            commands::rebase::squash_commits,
+            commands::rebase::drop_commits,
+            commands::rebase::export_patch,
+            commands::rebase::apply_patch,
         ])
         .run(tauri::generate_context!())
         .expect("error while running GitMan");

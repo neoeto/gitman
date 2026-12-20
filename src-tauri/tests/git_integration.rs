@@ -4,7 +4,8 @@ use gitman_lib::git::gix_reader::{
 };
 use gitman_lib::git::ops_conflict::{detect_operation_state, get_conflict_content, resolve_conflict};
 use gitman_lib::git::ops_rebase::{
-    cherry_pick, get_reflog, inspect_edit_commit_message, reword_commit,
+    apply_patch, cherry_pick, drop_commits, export_patch, get_reflog,
+    inspect_edit_commit_message, reword_commit, squash_commits,
 };
 use gitman_lib::git::ops_refs::{
     add_remote, checkout_branch, create_branch, list_refs, list_remotes, merge_branch,
@@ -550,5 +551,150 @@ async fn reword_head_ancestor_root_and_merge_commits() {
     assert!(reword_commit(&runner, &repo, "HEAD", "   \n  ").await.is_err());
     assert!(reword_commit(&runner, &repo, "-bad", "valid").await.is_err());
 
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn squash_drop_and_patch_roundtrip() {
+    let repo = temp_repo_dir("squash-drop-patch");
+    let runner = init_repo_with_commit(&repo).await;
+
+    let rev = |r: &GitRunner, p: &std::path::Path| {
+        let r = r.clone();
+        let p = p.to_path_buf();
+        async move {
+            r.run_args(&p, vec!["rev-parse".into(), "HEAD".into()])
+                .await
+                .unwrap()
+                .stdout_str()
+                .trim()
+                .to_string()
+        }
+    };
+
+    let c0 = rev(&runner, &repo).await;
+
+    // Create 4 independent file commits on main
+    std::fs::write(repo.join("f1.txt"), "one\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "feat: add f1", false, false, true).await.unwrap();
+    let c1 = rev(&runner, &repo).await;
+
+    std::fs::write(repo.join("f2.txt"), "two\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "feat: add f2", false, false, true).await.unwrap();
+    let c2 = rev(&runner, &repo).await;
+
+    std::fs::write(repo.join("f3.txt"), "three\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "feat: add f3", false, false, true).await.unwrap();
+    let c3 = rev(&runner, &repo).await;
+
+    std::fs::write(repo.join("f4.txt"), "four\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "feat: add f4", false, false, true).await.unwrap();
+    let _c4 = rev(&runner, &repo).await;
+
+    // Branch a clean target from c0 for patch testing later
+    create_branch(&runner, &repo, "patch-am", Some(&c0), false).await.unwrap();
+    create_branch(&runner, &repo, "patch-apply", Some(&c0), false).await.unwrap();
+
+    // 1. Export c1 and c2 as a combined patch file
+    let patch_file = repo.with_file_name(format!(
+        "{}-series.patch",
+        repo.file_name().unwrap().to_string_lossy()
+    ));
+    let exported = export_patch(&runner, &repo, &[c1.clone(), c2.clone()], &patch_file)
+        .await
+        .unwrap();
+    assert_eq!(exported, 2);
+    assert!(patch_file.is_file());
+
+    // 2. Non-contiguous squash rejected (c1 + c3 skipping c2)
+    assert!(squash_commits(&runner, &repo, &[c1.clone(), c3.clone()], "bad squash")
+        .await
+        .is_err());
+
+    // 3. Contiguous squash in the middle (c1 + c2), keeping c3 and c4 above intact
+    let sq = squash_commits(
+        &runner,
+        &repo,
+        &[c2.clone(), c1.clone()], // intentionally unordered
+        "feat: add f1 and f2\n\nsquashed together",
+    )
+    .await
+    .unwrap();
+    assert_eq!(sq.squashed_count, 2);
+    assert_eq!(sq.rewritten_count, 3); // squashed + c3' + c4'
+
+    let log_count = runner
+        .run_args(&repo, vec!["rev-list".into(), "--count".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(log_count.trim(), "4"); // c0, sq, c3', c4'
+    assert!(repo.join("f1.txt").is_file() && repo.join("f2.txt").is_file());
+
+    // 4. Drop commits: reject when working tree has uncommitted tracked changes
+    let commits_list: Vec<String> = runner
+        .run_args(&repo, vec!["rev-list".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str()
+        .lines()
+        .map(|s| s.trim().to_string())
+        .collect();
+    // commits_list is [c4', c3', sq, c0]
+    let c4_new = commits_list[0].clone();
+    let c3_new = commits_list[1].clone();
+    let sq_oid = commits_list[2].clone();
+    let root_oid = commits_list[3].clone();
+
+    std::fs::write(repo.join("app.txt"), "dirty\n").unwrap();
+    assert!(drop_commits(&runner, &repo, &[c3_new.clone()]).await.is_err());
+    // Restore clean working tree
+    runner
+        .run_args(&repo, vec!["checkout".into(), "--".into(), "app.txt".into()])
+        .await
+        .unwrap();
+
+    // Reject dropping root commit
+    assert!(drop_commits(&runner, &repo, &[root_oid]).await.is_err());
+
+    // Drop non-contiguous commits: tip (c4') AND sq (keeping c3'!)
+    let dropped = drop_commits(&runner, &repo, &[sq_oid, c4_new])
+        .await
+        .unwrap();
+    assert!(!dropped.had_conflict);
+    assert_eq!(dropped.dropped_count, 2);
+    assert!(!repo.join("f1.txt").exists());
+    assert!(!repo.join("f4.txt").exists());
+    assert!(repo.join("f3.txt").is_file());
+
+    // 5. Apply patch as commits (git am) on branch patch-am
+    checkout_branch(&runner, &repo, "patch-am", false).await.unwrap();
+    apply_patch(&runner, &repo, &patch_file, true).await.unwrap();
+    assert!(repo.join("f1.txt").is_file());
+    assert!(repo.join("f2.txt").is_file());
+    let am_count = runner
+        .run_args(&repo, vec!["rev-list".into(), "--count".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(am_count.trim(), "3"); // c0 + 2 patch commits
+
+    // 6. Apply patch to working tree (git apply) on branch patch-apply
+    checkout_branch(&runner, &repo, "patch-apply", false).await.unwrap();
+    apply_patch(&runner, &repo, &patch_file, false).await.unwrap();
+    assert!(repo.join("f1.txt").is_file());
+    assert!(repo.join("f2.txt").is_file());
+    let apply_count = runner
+        .run_args(&repo, vec!["rev-list".into(), "--count".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(apply_count.trim(), "1"); // still at c0, changes in working tree
+
+    let _ = std::fs::remove_file(&patch_file);
     let _ = std::fs::remove_dir_all(&repo);
 }

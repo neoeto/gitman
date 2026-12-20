@@ -326,6 +326,19 @@ export interface RewordCommitResult {
   rewrittenCount: number;
 }
 
+export interface SquashCommitsResult {
+  newOid: string;
+  newHeadOid: string;
+  squashedCount: number;
+  rewrittenCount: number;
+}
+
+export interface DropCommitsResult {
+  droppedCount: number;
+  hadConflict: boolean;
+  message: string;
+}
+
 export interface AppErrorPayload {
   kind: string;
   message: string;

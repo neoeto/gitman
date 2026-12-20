@@ -5,6 +5,7 @@ import type {
   CommitDetail,
   CompareMode,
   ConflictContent,
+  DropCommitsResult,
   EditCommitMessageInfo,
   GitEnvInfo,
   GraphRow,
@@ -22,6 +23,7 @@ import type {
   RepoGroup,
   RepoStatus,
   RewordCommitResult,
+  SquashCommitsResult,
   StashItem,
   TabEntry,
   WorkspaceConfig,
@@ -390,4 +392,12 @@ export const ipc = {
     invoke<EditCommitMessageInfo>("inspect_edit_commit_message", { repoPath, oid }),
   rewordCommit: (repoPath: string, oid: string, message: string) =>
     invoke<RewordCommitResult>("reword_commit", { repoPath, oid, message }),
+  squashCommits: (repoPath: string, oids: string[], message: string) =>
+    invoke<SquashCommitsResult>("squash_commits", { repoPath, oids, message }),
+  dropCommits: (repoPath: string, oids: string[]) =>
+    invoke<DropCommitsResult>("drop_commits", { repoPath, oids }),
+  exportPatch: (repoPath: string, oids: string[], outputPath: string) =>
+    invoke<number>("export_patch", { repoPath, oids, outputPath }),
+  applyPatch: (repoPath: string, patchPath: string, asCommits: boolean) =>
+    invoke<string>("apply_patch", { repoPath, patchPath, asCommits }),
 };

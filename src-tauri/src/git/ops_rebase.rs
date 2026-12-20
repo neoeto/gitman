@@ -3,7 +3,7 @@ use crate::git::ops_conflict::detect_operation_state;
 use crate::git::parse::{parse_reflog_z, ReflogEntry};
 use crate::git::runner::{GitRunner, RunOptions};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -739,6 +739,602 @@ pub async fn reword_commit(
         new_head_oid,
         rewritten_count: commits_to_rewrite.len(),
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SquashCommitsResult {
+    pub new_oid: String,
+    pub new_head_oid: String,
+    pub squashed_count: usize,
+    pub rewritten_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DropCommitsResult {
+    pub dropped_count: usize,
+    pub had_conflict: bool,
+    pub message: String,
+}
+
+async fn resolve_commit_oid(runner: &GitRunner, repo_path: &Path, oid: &str) -> AppResult<String> {
+    let valid = validate_commit_oid(oid)?;
+    let out = runner
+        .run_args(
+            repo_path,
+            vec![
+                "rev-parse".into(),
+                "--verify".into(),
+                format!("{valid}^{{commit}}"),
+            ],
+        )
+        .await?;
+    Ok(out.stdout_str().trim().to_string())
+}
+
+async fn read_gpg_sign_enabled(runner: &GitRunner, repo_path: &Path) -> bool {
+    runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec!["config".into(), "--bool".into(), "commit.gpgsign".into()],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await
+        .map(|o| o.code == 0 && o.stdout_str().trim() == "true")
+        .unwrap_or(false)
+}
+
+async fn read_commit_raw_meta(
+    runner: &GitRunner,
+    repo_path: &Path,
+    oid: &str,
+) -> AppResult<(String, Vec<String>, String, String, String, String)> {
+    let show_out = runner
+        .run_args(
+            repo_path,
+            vec![
+                "log".into(),
+                "-1".into(),
+                "-z".into(),
+                "--date=raw".into(),
+                "--format=%T%x1f%P%x1f%an%x1f%ae%x1f%ad%x1f%B".into(),
+                oid.to_string(),
+            ],
+        )
+        .await?;
+    let raw = show_out.stdout_str();
+    let rec = raw.trim_end_matches('\0');
+    let f: Vec<&str> = rec.splitn(6, '\x1f').collect();
+    if f.len() < 6 {
+        return Err(AppError::Repo(format!(
+            "Failed to read metadata for commit {oid}"
+        )));
+    }
+    let tree_oid = f[0].to_string();
+    let parents: Vec<String> = f[1].split_whitespace().map(|s| s.to_string()).collect();
+    let author_name = f[2].to_string();
+    let author_email = f[3].to_string();
+    let author_date = f[4].to_string();
+    let orig_msg = f[5].to_string();
+    Ok((
+        tree_oid,
+        parents,
+        author_name,
+        author_email,
+        author_date,
+        orig_msg,
+    ))
+}
+
+pub async fn squash_commits(
+    runner: &GitRunner,
+    repo_path: &Path,
+    oids: &[String],
+    message: &str,
+) -> AppResult<SquashCommitsResult> {
+    if oids.len() < 2 {
+        return Err(AppError::InvalidInput(
+            "Select at least 2 commits to squash.".into(),
+        ));
+    }
+    let normalized_msg = normalize_commit_message(message)?;
+
+    let op = detect_operation_state(repo_path);
+    if op.kind != "none" {
+        return Err(AppError::Conflict(format!(
+            "Cannot squash commits while {} is in progress.",
+            op.kind
+        )));
+    }
+
+    let head_oid = resolve_commit_oid(runner, repo_path, "HEAD").await?;
+
+    let mut selected_set: HashSet<String> = HashSet::with_capacity(oids.len());
+    for raw in oids {
+        let resolved = resolve_commit_oid(runner, repo_path, raw).await?;
+        if resolved != head_oid && !is_ancestor(runner, repo_path, &resolved, &head_oid).await? {
+            return Err(AppError::InvalidInput(
+                "All commits to squash must belong to the current HEAD history.".into(),
+            ));
+        }
+        selected_set.insert(resolved);
+    }
+    if selected_set.len() < 2 {
+        return Err(AppError::InvalidInput(
+            "Select at least 2 distinct commits to squash.".into(),
+        ));
+    }
+
+    // Verify selected commits form a contiguous non-merge linear sequence C_1 -> ... -> C_k
+    let mut parent_of: HashMap<String, Option<String>> = HashMap::with_capacity(selected_set.len());
+    let mut child_of: HashMap<String, String> = HashMap::with_capacity(selected_set.len());
+
+    for oid in &selected_set {
+        let out = runner
+            .run_args(
+                repo_path,
+                vec!["log".into(), "-1".into(), "--format=%P".into(), oid.clone()],
+            )
+            .await?;
+        let parents: Vec<String> = out
+            .stdout_str()
+            .split_whitespace()
+            .map(|s| s.to_string())
+            .collect();
+        if parents.len() > 1 {
+            return Err(AppError::InvalidInput(
+                "Cannot directly squash merge commits. Please use Interactive Rebase.".into(),
+            ));
+        }
+        let sole_parent = parents.into_iter().next();
+        if let Some(ref p) = sole_parent {
+            if selected_set.contains(p) {
+                if child_of.insert(p.clone(), oid.clone()).is_some() {
+                    return Err(AppError::InvalidInput(
+                        "Selected commits must form a contiguous linear sequence.".into(),
+                    ));
+                }
+            }
+        }
+        parent_of.insert(oid.clone(), sole_parent);
+    }
+
+    let starts: Vec<String> = selected_set
+        .iter()
+        .filter(|oid| match parent_of.get(*oid) {
+            Some(Some(p)) => !selected_set.contains(p),
+            _ => true,
+        })
+        .cloned()
+        .collect();
+
+    if starts.len() != 1 {
+        return Err(AppError::InvalidInput(
+            "Selected commits must be contiguous to squash directly. Use Interactive Rebase to reorder non-contiguous commits.".into(),
+        ));
+    }
+
+    let mut chain = Vec::with_capacity(selected_set.len());
+    let mut cur = starts[0].clone();
+    loop {
+        chain.push(cur.clone());
+        match child_of.get(&cur) {
+            Some(next) => cur = next.clone(),
+            None => break,
+        }
+    }
+    if chain.len() != selected_set.len() {
+        return Err(AppError::InvalidInput(
+            "Selected commits must be contiguous to squash directly.".into(),
+        ));
+    }
+
+    let oldest = &chain[0];
+    let newest = &chain[chain.len() - 1];
+
+    let (_, oldest_parents, author_name, author_email, author_date, _) =
+        read_commit_raw_meta(runner, repo_path, oldest).await?;
+    let (newest_tree, _, _, _, _, _) = read_commit_raw_meta(runner, repo_path, newest).await?;
+    let gpg_sign = read_gpg_sign_enabled(runner, repo_path).await;
+
+    // Create the single squashed commit using newest's tree, oldest's parent(s) & author, and new message
+    let mut squash_args = vec!["commit-tree".into(), newest_tree];
+    for p in &oldest_parents {
+        squash_args.push("-p".into());
+        squash_args.push(p.clone());
+    }
+    if gpg_sign {
+        squash_args.push("-S".into());
+    }
+    let mut env = HashMap::new();
+    env.insert("GIT_AUTHOR_NAME".into(), author_name);
+    env.insert("GIT_AUTHOR_EMAIL".into(), author_email);
+    env.insert("GIT_AUTHOR_DATE".into(), author_date);
+
+    let created = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: squash_args,
+            stdin_bytes: Some(normalized_msg.as_bytes().to_vec()),
+            env,
+            non_interactive: true,
+            ..Default::default()
+        })
+        .await?;
+    let squashed_oid = created.stdout_str().trim().to_string();
+    if squashed_oid.is_empty() {
+        return Err(AppError::Repo(
+            "git commit-tree returned empty hash during squash".into(),
+        ));
+    }
+
+    let mut oid_map: HashMap<String, String> = HashMap::new();
+    oid_map.insert(newest.clone(), squashed_oid.clone());
+
+    let mut rewritten_count = 1usize;
+    if newest != &head_oid {
+        let rev_out = runner
+            .run_args(
+                repo_path,
+                vec![
+                    "rev-list".into(),
+                    "--ancestry-path".into(),
+                    "--topo-order".into(),
+                    "--reverse".into(),
+                    format!("{newest}..{head_oid}"),
+                ],
+            )
+            .await?;
+
+        for line in rev_out.stdout_str().lines() {
+            let desc_oid = line.trim();
+            if desc_oid.is_empty() {
+                continue;
+            }
+            let (tree_oid, parents, a_name, a_email, a_date, orig_msg) =
+                read_commit_raw_meta(runner, repo_path, desc_oid).await?;
+
+            let mut args = vec!["commit-tree".into(), tree_oid];
+            for p in parents {
+                let mapped = oid_map.get(&p).map(String::as_str).unwrap_or(&p);
+                args.push("-p".into());
+                args.push(mapped.to_string());
+            }
+            if gpg_sign {
+                args.push("-S".into());
+            }
+
+            let mut desc_env = HashMap::new();
+            desc_env.insert("GIT_AUTHOR_NAME".into(), a_name);
+            desc_env.insert("GIT_AUTHOR_EMAIL".into(), a_email);
+            desc_env.insert("GIT_AUTHOR_DATE".into(), a_date);
+
+            let desc_created = runner
+                .run(RunOptions {
+                    cwd: Some(repo_path),
+                    args,
+                    stdin_bytes: Some(orig_msg.as_bytes().to_vec()),
+                    env: desc_env,
+                    non_interactive: true,
+                    ..Default::default()
+                })
+                .await?;
+            let new_desc_oid = desc_created.stdout_str().trim().to_string();
+            oid_map.insert(desc_oid.to_string(), new_desc_oid);
+            rewritten_count += 1;
+        }
+    }
+
+    let new_head_oid = oid_map
+        .get(&head_oid)
+        .cloned()
+        .ok_or_else(|| AppError::Repo("Missing rewritten HEAD hash after squash".into()))?;
+
+    let first_line: String = normalized_msg
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect();
+    let reflog_msg = format!("squash ({}): {first_line}", chain.len());
+
+    runner
+        .run_args(
+            repo_path,
+            vec![
+                "update-ref".into(),
+                "-m".into(),
+                reflog_msg,
+                "HEAD".into(),
+                new_head_oid.clone(),
+                head_oid,
+            ],
+        )
+        .await?;
+
+    Ok(SquashCommitsResult {
+        new_oid: squashed_oid,
+        new_head_oid,
+        squashed_count: chain.len(),
+        rewritten_count,
+    })
+}
+
+pub async fn drop_commits(
+    runner: &GitRunner,
+    repo_path: &Path,
+    oids: &[String],
+) -> AppResult<DropCommitsResult> {
+    if oids.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Select at least 1 commit to drop.".into(),
+        ));
+    }
+
+    let op = detect_operation_state(repo_path);
+    if op.kind != "none" {
+        return Err(AppError::Conflict(format!(
+            "Cannot drop commits while {} is in progress.",
+            op.kind
+        )));
+    }
+
+    // Require clean tracked working tree & index to protect uncommitted edits
+    let status_out = runner
+        .run_args(
+            repo_path,
+            vec![
+                "status".into(),
+                "--porcelain".into(),
+                "--untracked-files=no".into(),
+            ],
+        )
+        .await?;
+    if !status_out.stdout_str().trim().is_empty() {
+        return Err(AppError::Conflict(
+            "Working tree has uncommitted changes. Please commit or stash them before dropping commits.".into(),
+        ));
+    }
+
+    let head_oid = resolve_commit_oid(runner, repo_path, "HEAD").await?;
+    let mut drop_set: HashSet<String> = HashSet::with_capacity(oids.len());
+    for raw in oids {
+        let resolved = resolve_commit_oid(runner, repo_path, raw).await?;
+        if resolved != head_oid && !is_ancestor(runner, repo_path, &resolved, &head_oid).await? {
+            return Err(AppError::InvalidInput(
+                "Only commits in the current HEAD history can be dropped.".into(),
+            ));
+        }
+        drop_set.insert(resolved);
+    }
+
+    // Walk backwards from HEAD until all target commits are found; verify linear history
+    let rev_out = runner
+        .run_args(
+            repo_path,
+            vec!["rev-list".into(), "--parents".into(), "HEAD".into()],
+        )
+        .await?;
+
+    let mut newest_to_oldest: Vec<(String, Vec<String>)> = Vec::new();
+    let mut found_drops = 0usize;
+
+    for line in rev_out.stdout_str().lines() {
+        let mut parts = line.split_whitespace();
+        let Some(oid) = parts.next() else { continue };
+        let parents: Vec<String> = parts.map(|s| s.to_string()).collect();
+        let oid_s = oid.to_string();
+        if drop_set.contains(&oid_s) {
+            found_drops += 1;
+        }
+        newest_to_oldest.push((oid_s, parents));
+        if found_drops == drop_set.len() {
+            break;
+        }
+    }
+
+    if found_drops != drop_set.len() {
+        return Err(AppError::InvalidInput(
+            "Could not locate all selected commits in HEAD history.".into(),
+        ));
+    }
+
+    for (_, parents) in &newest_to_oldest {
+        if parents.len() > 1 {
+            return Err(AppError::InvalidInput(
+                "Cannot drop commits across merge commits directly. Please use Interactive Rebase.".into(),
+            ));
+        }
+    }
+
+    let oldest_dropped = newest_to_oldest.last().unwrap();
+    if oldest_dropped.1.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Cannot drop the initial root commit.".into(),
+        ));
+    }
+
+    // Group dropped commits into contiguous runs ordered from newest to oldest
+    // Each run is (run_newest_oid, run_oldest_parent_oid, count, touches_head)
+    let mut runs: Vec<(String, String, usize, bool)> = Vec::new();
+    let mut i = 0usize;
+    while i < newest_to_oldest.len() {
+        if !drop_set.contains(&newest_to_oldest[i].0) {
+            i += 1;
+            continue;
+        }
+        let touches_head = i == 0;
+        let run_newest = newest_to_oldest[i].0.clone();
+        let mut count = 0usize;
+        let mut j = i;
+        while j < newest_to_oldest.len() && drop_set.contains(&newest_to_oldest[j].0) {
+            count += 1;
+            j += 1;
+        }
+        let run_oldest_parent = newest_to_oldest[j - 1]
+            .1
+            .first()
+            .cloned()
+            .ok_or_else(|| AppError::InvalidInput("Cannot drop the initial root commit.".into()))?;
+        runs.push((run_newest, run_oldest_parent, count, touches_head));
+        i = j;
+    }
+
+    let mut dropped_so_far = 0usize;
+    for (run_newest, run_oldest_parent, count, touches_head) in runs {
+        if touches_head {
+            // Safe: we verified clean tracked working tree & index above
+            runner
+                .run_args(
+                    repo_path,
+                    vec!["reset".into(), "--hard".into(), run_oldest_parent],
+                )
+                .await?;
+            dropped_so_far += count;
+        } else {
+            let out = runner
+                .run(RunOptions {
+                    cwd: Some(repo_path),
+                    args: vec![
+                        "rebase".into(),
+                        "--onto".into(),
+                        run_oldest_parent,
+                        run_newest,
+                    ],
+                    non_interactive: true,
+                    allow_nonzero: true,
+                    ..Default::default()
+                })
+                .await?;
+            let combined = format!("{}\n{}", out.stdout_str(), out.stderr)
+                .trim()
+                .to_string();
+            if out.code != 0 {
+                if combined.contains("CONFLICT") || detect_operation_state(repo_path).kind != "none"
+                {
+                    return Ok(DropCommitsResult {
+                        dropped_count: dropped_so_far,
+                        had_conflict: true,
+                        message: combined,
+                    });
+                }
+                return Err(AppError::GitCommand {
+                    code: out.code,
+                    stderr: combined,
+                });
+            }
+            dropped_so_far += count;
+        }
+    }
+
+    Ok(DropCommitsResult {
+        dropped_count: dropped_so_far,
+        had_conflict: false,
+        message: format!("Dropped {dropped_so_far} commit(s)"),
+    })
+}
+
+pub async fn export_patch(
+    runner: &GitRunner,
+    repo_path: &Path,
+    oids: &[String],
+    output_path: &Path,
+) -> AppResult<usize> {
+    if oids.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Select at least 1 commit to export as patch.".into(),
+        ));
+    }
+
+    let mut resolved_oids = Vec::with_capacity(oids.len());
+    for raw in oids {
+        resolved_oids.push(resolve_commit_oid(runner, repo_path, raw).await?);
+    }
+
+    let mut combined = Vec::new();
+    for oid in &resolved_oids {
+        let out = runner
+            .run_args(
+                repo_path,
+                vec![
+                    "format-patch".into(),
+                    "--stdout".into(),
+                    "-1".into(),
+                    oid.clone(),
+                ],
+            )
+            .await?;
+        if !combined.is_empty() && !combined.ends_with(b"\n") {
+            combined.push(b'\n');
+        }
+        combined.extend_from_slice(&out.stdout);
+    }
+
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(output_path, combined)?;
+    Ok(resolved_oids.len())
+}
+
+pub async fn apply_patch(
+    runner: &GitRunner,
+    repo_path: &Path,
+    patch_path: &Path,
+    as_commits: bool,
+) -> AppResult<String> {
+    if !patch_path.is_file() {
+        return Err(AppError::InvalidInput(format!(
+            "Patch file not found: {}",
+            patch_path.display()
+        )));
+    }
+
+    let op = detect_operation_state(repo_path);
+    if op.kind != "none" {
+        return Err(AppError::Conflict(format!(
+            "Cannot apply patch while {} is in progress.",
+            op.kind
+        )));
+    }
+
+    let patch_str = patch_path.to_string_lossy().to_string();
+    let args = if as_commits {
+        vec!["am".into(), "--3way".into(), patch_str]
+    } else {
+        vec!["apply".into(), "--3way".into(), patch_str]
+    };
+
+    let out = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args,
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await?;
+
+    let combined = format!("{}\n{}", out.stdout_str(), out.stderr)
+        .trim()
+        .to_string();
+    if out.code != 0
+        && !combined.contains("CONFLICT")
+        && !combined.contains("with conflicts")
+        && detect_operation_state(repo_path).kind == "none"
+    {
+        return Err(AppError::GitCommand {
+            code: out.code,
+            stderr: combined,
+        });
+    }
+    Ok(combined)
 }
 
 #[cfg(test)]

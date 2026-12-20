@@ -1,17 +1,23 @@
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
+import { save } from "@tauri-apps/plugin-dialog";
 import {
   Copy,
+  FileDown,
   FileSearch,
+  FileUp,
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
   GitCompareArrows,
+  GitMerge,
   History,
   Layers,
   RotateCcw,
   Search,
+  Trash2,
   Undo2,
+  X,
 } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
 import { formatRelativeTime, getGraphColor } from "@/lib/langLoader";
@@ -23,6 +29,7 @@ import type {
   GraphRow,
   ParsedDiff,
   RewordCommitResult,
+  SquashCommitsResult,
 } from "@/lib/types";
 import {
   activeRepoPath,
@@ -39,6 +46,7 @@ import {
   notify,
   prefs,
   refreshAllActiveRepo,
+  setActiveView,
   setBlameTarget,
   setCompareRequest,
   setHistoryAuthor,
@@ -56,13 +64,16 @@ import {
   type CommitContextMenuState,
 } from "@/components/history/CommitContextMenu";
 import { EditCommitMessageModal } from "@/components/history/EditCommitMessageModal";
+import { SquashCommitsModal } from "@/components/history/SquashCommitsModal";
+import { CreateTagModal, type CreateTagTarget } from "@/components/history/CreateTagModal";
+import { ApplyPatchModal } from "@/components/history/ApplyPatchModal";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
 import {
   ContextMenu,
   type ContextMenuEntry,
   preventContextMenuSelection,
 } from "@/components/common/ContextMenu";
-import { promptDialog, resetDialog } from "@/stores/dialogStore";
+import { confirmDialog, promptDialog, resetDialog } from "@/stores/dialogStore";
 import {
   clampNumber,
   LAYOUT_LIMITS,
@@ -173,7 +184,9 @@ export function HistoryView() {
   const [compareSelectedFile, setCompareSelectedFile] = createSignal<CompareFileChange | null>(null);
   const [compareFileDiff, setCompareFileDiff] = createSignal<ParsedDiff | null>(null);
 
-  // Right-click context menu & edit commit message modal state
+  // Right-click context menu, multi-select & modals state
+  const [selectedOids, setSelectedOids] = createSignal<Set<string>>(new Set());
+  const [selectionAnchorOid, setSelectionAnchorOid] = createSignal<string | null>(null);
   const [contextMenu, setContextMenu] = createSignal<CommitContextMenuState | null>(null);
   const [commitFileMenu, setCommitFileMenu] = createSignal<{
     path: string;
@@ -183,6 +196,26 @@ export function HistoryView() {
     y: number;
   } | null>(null);
   const [editCommitOid, setEditCommitOid] = createSignal<string | null>(null);
+  const [squashRows, setSquashRows] = createSignal<GraphRow[] | null>(null);
+  const [createTagTarget, setCreateTagTarget] = createSignal<CreateTagTarget | null>(null);
+  const [applyPatchOpen, setApplyPatchOpen] = createSignal(false);
+
+  /** Selected rows ordered oldest-first (matching bottom-to-top chronological graph order) */
+  const selectedRowsOldestFirst = createMemo<GraphRow[]>(() => {
+    const set = selectedOids();
+    if (set.size === 0) return [];
+    const matched = historyRows().filter((r) => set.has(r.oid));
+    return matched.reverse();
+  });
+
+  const isMultiSelectActive = () => selectedRowsOldestFirst().length >= 2;
+
+  const clearMultiSelect = () => {
+    if (selectedOids().size > 0) {
+      setSelectedOids(new Set<string>());
+      scheduleVirtualMeasure();
+    }
+  };
 
   let singleCommitSeq = 0;
   let singleDiffSeq = 0;
@@ -254,6 +287,23 @@ export function HistoryView() {
     if (historyRows().length === 0 || historyScope() !== "all") {
       void loadHistory(true);
     }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        activeView() === "history" &&
+        isMultiSelectActive() &&
+        !contextMenu() &&
+        !commitFileMenu() &&
+        !editCommitOid() &&
+        !squashRows() &&
+        !createTagTarget() &&
+        !applyPatchOpen()
+      ) {
+        clearMultiSelect();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
   });
 
   createEffect(
@@ -301,6 +351,11 @@ export function HistoryView() {
         setContextMenu(null);
         setCommitFileMenu(null);
         setEditCommitOid(null);
+        setSelectedOids(new Set<string>());
+        setSelectionAnchorOid(null);
+        setSquashRows(null);
+        setCreateTagTarget(null);
+        setApplyPatchOpen(false);
       },
       { defer: true }
     )
@@ -503,8 +558,55 @@ export function HistoryView() {
   );
 
   const handleRowClick = (row: GraphRow, e: MouseEvent) => {
+    // Shift + Click: contiguous multi-select range
+    if (e.shiftKey) {
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      const rows = historyRows();
+      const anchor = selectionAnchorOid() ?? selectedOid() ?? row.oid;
+      const anchorIdx = rows.findIndex((x) => x.oid === anchor);
+      const targetIdx = rows.findIndex((x) => x.oid === row.oid);
+      if (anchorIdx !== -1 && targetIdx !== -1) {
+        const start = Math.min(anchorIdx, targetIdx);
+        const end = Math.max(anchorIdx, targetIdx);
+        const next = new Set<string>();
+        for (let i = start; i <= end; i++) {
+          next.add(rows[i].oid);
+        }
+        if (isCompareActive()) exitCompare();
+        setSelectedOids(next);
+        setSelectionAnchorOid(anchor);
+        scheduleVirtualMeasure();
+        if (next.size === 1) {
+          void selectCommit(row.oid);
+        }
+        return;
+      }
+    }
+
+    // Alt/Option + Click: toggle individual commit in/out of multi-select
+    if (e.altKey) {
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      const next = new Set<string>(selectedOids());
+      if (next.size === 0 && selectedOid() && selectedOid() !== row.oid) {
+        next.add(selectedOid()!);
+      }
+      if (next.has(row.oid)) {
+        next.delete(row.oid);
+      } else {
+        next.add(row.oid);
+      }
+      if (isCompareActive()) exitCompare();
+      setSelectedOids(next);
+      setSelectionAnchorOid(row.oid);
+      scheduleVirtualMeasure();
+      return;
+    }
+
     if (e.metaKey || e.ctrlKey) {
       e.preventDefault();
+      clearMultiSelect();
       const comp = comparison();
       const anchor =
         comp?.base.oid ??
@@ -545,10 +647,13 @@ export function HistoryView() {
       !compareTargetInput().trim() &&
       !comparison()
     ) {
+      clearMultiSelect();
       void runComparison(compareBaseInput(), row.oid);
       return;
     }
 
+    clearMultiSelect();
+    setSelectionAnchorOid(row.oid);
     if (isCompareActive()) {
       exitCompare();
     }
@@ -559,7 +664,13 @@ export function HistoryView() {
     e.preventDefault();
     e.stopPropagation();
     window.getSelection()?.removeAllRanges();
-    setContextMenu({ row, x: e.clientX, y: e.clientY });
+    const multi = selectedOids().has(row.oid) ? selectedRowsOldestFirst() : [];
+    setContextMenu({
+      row,
+      selectedRows: multi.length >= 2 ? multi : [],
+      x: e.clientX,
+      y: e.clientY,
+    });
   };
 
   const handleCreateBranchAt = async (oid: string, summary?: string) => {
@@ -641,6 +752,91 @@ export function HistoryView() {
   const handleCommitReworded = async (result: RewordCommitResult) => {
     await refreshAllActiveRepo();
     if (result.rewrittenCount > 0 && !isCompareActive()) {
+      await selectCommit(result.newOid);
+    }
+  };
+
+  const handleBatchCherryPick = async (rows: GraphRow[]) => {
+    const p = activeRepoPath();
+    if (!p || rows.length === 0) return;
+    try {
+      const msg = await ipc.cherryPick(
+        p,
+        rows.map((r) => r.oid),
+        false,
+        true
+      );
+      clearMultiSelect();
+      notify("info", msg || `Cherry-picked ${rows.length} commit(s)`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleDropCommits = async (rows: GraphRow[]) => {
+    const p = activeRepoPath();
+    if (!p || rows.length === 0) return;
+    const preview = rows
+      .slice(0, 5)
+      .map((r) => `${r.shortOid} ${r.summary}`)
+      .join("\n");
+    const detail = rows.length > 5 ? `${preview}\n... (+${rows.length - 5})` : preview;
+
+    const ok = await confirmDialog({
+      title: t("dropCommitConfirmTitle"),
+      description: t("dropCommitConfirmDesc").replace("{count}", String(rows.length)),
+      detail,
+      warning: t("dropCommitConfirmWarning"),
+      confirmLabel: t("dropCommitConfirmAction"),
+      danger: true,
+    });
+    if (!ok) return;
+
+    try {
+      const res = await ipc.dropCommits(
+        p,
+        rows.map((r) => r.oid)
+      );
+      clearMultiSelect();
+      await refreshAllActiveRepo();
+      if (res.hadConflict) {
+        notify("warning", t("dropCommitsConflict"));
+        setActiveView("conflict");
+      } else {
+        notify("success", t("dropCommitsDone").replace("{count}", String(res.droppedCount)));
+      }
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleExportPatch = async (rows: GraphRow[]) => {
+    const p = activeRepoPath();
+    if (!p || rows.length === 0) return;
+    const defaultName =
+      rows.length === 1 ? `${rows[0].shortOid}.patch` : `commits-${rows.length}.patch`;
+    const targetPath = await save({
+      defaultPath: defaultName,
+      filters: [{ name: "Patch", extensions: ["patch", "diff"] }],
+    });
+    if (typeof targetPath !== "string" || !targetPath.trim()) return;
+    try {
+      const count = await ipc.exportPatch(
+        p,
+        rows.map((r) => r.oid),
+        targetPath
+      );
+      notify("success", t("exportPatchDone").replace("{count}", String(count)));
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleCommitsSquashed = async (result: SquashCommitsResult) => {
+    clearMultiSelect();
+    await refreshAllActiveRepo();
+    if (!isCompareActive()) {
       await selectCommit(result.newOid);
     }
   };
@@ -794,6 +990,15 @@ export function HistoryView() {
         </select>
         <button
           type="button"
+          class="glass-btn !py-1 !px-2.5 text-[12px] shrink-0"
+          title={t("applyPatch")}
+          onClick={() => setApplyPatchOpen(true)}
+        >
+          <FileUp size={13} />
+          <span class="hidden lg:inline">{t("applyPatch")}</span>
+        </button>
+        <button
+          type="button"
           class={`glass-btn !py-1 !px-2.5 text-[12px] shrink-0 ${
             compareBarOpen() ? "!border-[var(--accent)]" : ""
           }`}
@@ -820,6 +1025,87 @@ export function HistoryView() {
           <span class="hidden sm:inline">{t("compareCommits")}</span>
         </button>
       </div>
+
+      {/* Inline Multi-Select Action Bar */}
+      <Show when={isMultiSelectActive()}>
+        <div
+          class="glass-content banner-enter mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11.5px]"
+          style={{ "border-color": "var(--purple)" }}
+        >
+          <div class="flex items-center gap-2">
+            <span
+              class="rounded-full px-2 py-0.5 font-semibold"
+              style={{ background: "var(--purple-soft)", color: "var(--purple)" }}
+            >
+              {t("selectedCommitsCount").replace(
+                "{count}",
+                String(selectedRowsOldestFirst().length)
+              )}
+            </span>
+            <span class="hidden md:inline text-[11px] text-[var(--text-muted)]">
+              {t("multiSelectHint")}
+            </span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              class="glass-btn !py-0.5 !px-2 text-[11px]"
+              style={{ color: "var(--purple)" }}
+              onClick={() => setSquashRows(selectedRowsOldestFirst())}
+            >
+              <GitMerge size={11} />
+              <span>{t("squashCommits")}</span>
+            </button>
+            <Show when={selectedRowsOldestFirst().length === 2}>
+              <button
+                type="button"
+                class="glass-btn !py-0.5 !px-2 text-[11px]"
+                style={{ color: "var(--accent)" }}
+                onClick={() => {
+                  const [base, target] = selectedRowsOldestFirst();
+                  clearMultiSelect();
+                  void runComparison(base.oid, target.oid);
+                }}
+              >
+                <GitCompareArrows size={11} />
+                <span>{t("compareCommits")}</span>
+              </button>
+            </Show>
+            <button
+              type="button"
+              class="glass-btn !py-0.5 !px-2 text-[11px]"
+              onClick={() => void handleBatchCherryPick(selectedRowsOldestFirst())}
+            >
+              <GitCommitHorizontal size={11} />
+              <span>{t("cherryPick")}</span>
+            </button>
+            <button
+              type="button"
+              class="glass-btn !py-0.5 !px-2 text-[11px]"
+              onClick={() => void handleExportPatch(selectedRowsOldestFirst())}
+            >
+              <FileDown size={11} />
+              <span>{t("exportPatch")}</span>
+            </button>
+            <button
+              type="button"
+              class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[11px]"
+              onClick={() => void handleDropCommits(selectedRowsOldestFirst())}
+            >
+              <Trash2 size={11} />
+              <span>{t("dropCommit")}</span>
+            </button>
+            <button
+              type="button"
+              class="glass-btn !p-1"
+              title={t("clearSelection")}
+              onClick={clearMultiSelect}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        </div>
+      </Show>
 
       {/* Inline Commit Compare Bar */}
       <Show when={compareBarOpen()}>
@@ -873,8 +1159,10 @@ export function HistoryView() {
                     {(r) => {
                       const isBase = () => isRowCompareBase(r().oid);
                       const isTarget = () => isRowCompareTarget(r().oid);
+                      const isMultiSelected = () =>
+                        isMultiSelectActive() && selectedOids().has(r().oid);
                       const isSingleSelected = () =>
-                        !isCompareActive() && selectedOid() === r().oid;
+                        !isCompareActive() && !isMultiSelectActive() && selectedOid() === r().oid;
                       const isContextTarget = () => contextMenu()?.row.oid === r().oid;
                       return (
                         <div
@@ -888,7 +1176,7 @@ export function HistoryView() {
                             transform: `translateY(${vItem.start}px)`,
                             "-webkit-user-select": "none",
                             "user-select": "none",
-                            background: isBase()
+                            background: isBase() || isMultiSelected()
                               ? "var(--purple-soft)"
                               : isTarget() || isSingleSelected()
                               ? "var(--accent-soft)"
@@ -897,6 +1185,8 @@ export function HistoryView() {
                               : undefined,
                             "box-shadow": isContextTarget()
                               ? "inset 0 0 0 1px var(--accent)"
+                              : isMultiSelected()
+                              ? "inset 2px 0 0 var(--purple)"
                               : undefined,
                           }}
                           onMouseDown={(e) => {
@@ -1238,6 +1528,9 @@ export function HistoryView() {
         compareBaseOid={compareBaseInput().trim() || null}
         onClose={() => setContextMenu(null)}
         onEditMessage={(row) => setEditCommitOid(row.oid)}
+        onCreateTag={(row) =>
+          setCreateTagTarget({ oid: row.oid, shortOid: row.shortOid, summary: row.summary })
+        }
         onCopyHash={(row) => {
           void navigator.clipboard.writeText(row.oid);
           notify("info", `Copied ${row.shortOid}`);
@@ -1253,12 +1546,43 @@ export function HistoryView() {
         onRevert={(row) => void handleRevertCommit(row.oid)}
         onInteractiveRebase={(row) => setRebaseModalOnto(row.oid)}
         onReset={(row) => void handleResetToCommit(row.oid, row.summary)}
+        onExportPatch={(rows) => void handleExportPatch(rows)}
+        onDropCommits={(rows) => void handleDropCommits(rows)}
+        onSquashCommits={(rows) => setSquashRows(rows)}
+        onBatchCherryPick={(rows) => void handleBatchCherryPick(rows)}
+        onCompareTwo={(base, target) => {
+          clearMultiSelect();
+          void runComparison(base.oid, target.oid);
+        }}
+        onCopySelectedHashes={(rows) => {
+          const text = rows.map((r) => r.oid).join("\n");
+          void navigator.clipboard.writeText(text);
+          notify("info", `${t("copiedToClipboard")} (${rows.length})`);
+        }}
       />
 
       <EditCommitMessageModal
         oid={editCommitOid()}
         onClose={() => setEditCommitOid(null)}
         onReworded={handleCommitReworded}
+      />
+
+      <SquashCommitsModal
+        rows={squashRows()}
+        onClose={() => setSquashRows(null)}
+        onSquashed={handleCommitsSquashed}
+      />
+
+      <CreateTagModal
+        target={createTagTarget()}
+        onClose={() => setCreateTagTarget(null)}
+        onCreated={refreshAllActiveRepo}
+      />
+
+      <ApplyPatchModal
+        open={applyPatchOpen()}
+        onClose={() => setApplyPatchOpen(false)}
+        onApplied={refreshAllActiveRepo}
       />
 
       <ContextMenu
