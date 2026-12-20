@@ -717,16 +717,30 @@ export function ConflictView() {
   };
 
   const jumpChange = (delta: number) => {
-    const list = allChangeRegions();
-    if (list.length === 0) return;
+    const all = allChangeRegions();
+    if (all.length === 0) return;
+
     const curIdx = activeChangeIndex();
-    const nextIdx =
-      curIdx < 0
-        ? delta > 0
-          ? 0
-          : list.length - 1
-        : (curIdx + delta + list.length) % list.length;
-    setActiveRegion(list[nextIdx].id, true);
+    const len = all.length;
+
+    if (curIdx < 0) {
+      const target =
+        delta > 0
+          ? all.find((r) => r.status === "unresolved")
+          : [...all].reverse().find((r) => r.status === "unresolved");
+      if (target) setActiveRegion(target.id, true);
+      return;
+    }
+
+    const step = delta > 0 ? 1 : -1;
+    for (let offset = 1; offset <= len; offset++) {
+      const idx = (curIdx + step * offset + len) % len;
+      const candidate = all[idx];
+      if (candidate.status === "unresolved") {
+        setActiveRegion(candidate.id, true);
+        return;
+      }
+    }
   };
 
   const mountThreeWayEditors = async (
@@ -1621,7 +1635,7 @@ export function ConflictView() {
                       class="glass-btn !py-0.5 !px-1.5"
                       onClick={() => jumpChange(-1)}
                       title={`${t("prevChange")} (⇧F7)`}
-                      disabled={allChangeRegions().length === 0}
+                      disabled={totalUnresolved() === 0}
                     >
                       <ChevronUp size={13} />
                     </button>
@@ -1629,7 +1643,7 @@ export function ConflictView() {
                       class="glass-btn !py-0.5 !px-1.5"
                       onClick={() => jumpChange(1)}
                       title={`${t("nextChange")} (F7)`}
-                      disabled={allChangeRegions().length === 0}
+                      disabled={totalUnresolved() === 0}
                     >
                       <ChevronDown size={13} />
                     </button>
