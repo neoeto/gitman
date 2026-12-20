@@ -85,7 +85,7 @@ pub fn detect_operation_state(repo_path: &Path) -> OperationState {
         };
     }
 
-    if gd.join("BISECT_LOG").exists() {
+    if gd.join("BISECT_LOG").exists() || gd.join("BISECT_START").exists() {
         return OperationState {
             kind: "bisect".into(),
             message: None,

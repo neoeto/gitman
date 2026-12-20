@@ -223,6 +223,8 @@ impl GitRunner {
 
         cmd.env("PATH", &self.path_env);
         cmd.env("LC_ALL", "C");
+        cmd.env("LANG", "C");
+        cmd.env("LANGUAGE", "C");
         if opts.non_interactive {
             cmd.env("GIT_TERMINAL_PROMPT", "0");
         }

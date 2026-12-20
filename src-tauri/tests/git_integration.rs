@@ -1025,27 +1025,69 @@ async fn visual_bisect_locates_culprit_and_resets() {
     assert!(!get_bisect_state(&runner, &repo).await.unwrap().active);
 
     // 1-click mark HEAD bad (auto-starts bisect) and c0 good
+    let mut trace: Vec<String> = Vec::new();
     let s1 = bisect_action(&runner, &repo, "bad", Some("HEAD"))
         .await
         .unwrap();
+    trace.push(format!("s1 (bad HEAD): out={:?} state={:?}", s1.output, s1.state));
     assert!(s1.state.active);
-    let mut cur = bisect_action(&runner, &repo, "good", Some(&c0))
+    let s2 = bisect_action(&runner, &repo, "good", Some(&c0))
         .await
-        .unwrap()
-        .state;
+        .unwrap();
+    trace.push(format!("s2 (good c0): out={:?} state={:?}", s2.output, s2.state));
+    let mut cur = s2.state;
 
     let mut guard = 0;
     while cur.culprit_oid.is_none() && guard < 10 {
         guard += 1;
+        let head = rev_head(&runner, &repo).await;
         let content = std::fs::read_to_string(repo.join("status.txt")).unwrap_or_default();
         let verdict = if content.contains("BUG") { "bad" } else { "good" };
-        cur = bisect_action(&runner, &repo, verdict, None)
+        let step = bisect_action(&runner, &repo, verdict, None)
             .await
-            .unwrap()
-            .state;
+            .unwrap();
+        trace.push(format!(
+            "iter {guard}: head={head} status={content:?} verdict={verdict} out={:?} state={:?}",
+            step.output, step.state
+        ));
+        cur = step.state;
     }
 
-    assert_eq!(cur.culprit_oid.as_deref(), Some(bug_oid.as_str()));
+    if cur.culprit_oid.as_deref() != Some(bug_oid.as_str()) {
+        let git_ver = runner
+            .run_args(&repo, vec!["--version".into()])
+            .await
+            .map(|o| o.stdout_str())
+            .unwrap_or_default();
+        let refs_raw = runner
+            .run(gitman_lib::git::runner::RunOptions {
+                cwd: Some(&repo),
+                args: vec!["for-each-ref".into(), "refs/bisect".into()],
+                non_interactive: true,
+                allow_nonzero: true,
+                ..Default::default()
+            })
+            .await
+            .map(|o| format!("code={} out={:?} err={:?}", o.code, o.stdout_str(), o.stderr))
+            .unwrap_or_default();
+        let bisect_log = std::fs::read_to_string(repo.join(".git").join("BISECT_LOG"))
+            .unwrap_or_else(|e| format!("<err: {e}>"));
+        let log_graph = runner
+            .run_args(&repo, vec!["log".into(), "--oneline".into(), "--all".into()])
+            .await
+            .map(|o| o.stdout_str())
+            .unwrap_or_default();
+        panic!(
+            "bisect did not locate culprit!\nexpected: {}\nactual state: {:#?}\ngit: {}\nrefs/bisect: {}\nBISECT_LOG:\n{}\nlog:\n{}\ntrace:\n{}",
+            bug_oid,
+            cur,
+            git_ver.trim(),
+            refs_raw,
+            bisect_log,
+            log_graph,
+            trace.join("\n")
+        );
+    }
     assert_eq!(cur.culprit_summary.as_deref(), Some("introduce bug"));
 
     // Reset returns cleanly to main

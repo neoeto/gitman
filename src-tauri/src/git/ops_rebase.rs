@@ -1441,13 +1441,31 @@ pub struct BisectActionResult {
     pub state: BisectState,
 }
 
+fn is_hex_oid(s: &str) -> bool {
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn extract_bisect_culprit_oid(output: &str) -> Option<String> {
     for line in output.lines() {
         let trimmed = line.trim();
-        if let Some(prefix) = trimmed.strip_suffix(" is the first bad commit") {
-            let oid = prefix.trim();
-            if oid.len() >= 7 && oid.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Some(oid.to_string());
+        for suffix in [" is the first bad commit", " is the first 'bad' commit"] {
+            if let Some(prefix) = trimmed.strip_suffix(suffix) {
+                let oid = prefix.trim();
+                if is_hex_oid(oid) {
+                    return Some(oid.to_string());
+                }
+            }
+        }
+        // Fallback for BISECT_LOG style: "# first bad commit: [<oid>] <summary>"
+        if let Some(rest) = trimmed
+            .strip_prefix("# first bad commit: [")
+            .or_else(|| trimmed.strip_prefix("# first 'bad' commit: ["))
+        {
+            if let Some((oid, _)) = rest.split_once(']') {
+                let oid = oid.trim();
+                if is_hex_oid(oid) {
+                    return Some(oid.to_string());
+                }
             }
         }
     }
@@ -1462,7 +1480,7 @@ pub async fn get_bisect_state(
         return Ok(BisectState::default());
     };
     let gd = dirs.git_dir;
-    if !gd.join("BISECT_LOG").exists() {
+    if !gd.join("BISECT_LOG").exists() && !gd.join("BISECT_START").exists() {
         return Ok(BisectState::default());
     }
 
@@ -1513,7 +1531,7 @@ pub async fn get_bisect_state(
             cwd: Some(repo_path),
             args: vec![
                 "for-each-ref".into(),
-                "--format=%(refname:short)%x1f%(objectname)".into(),
+                "--format=%(refname)%x1f%(objectname)".into(),
                 "refs/bisect".into(),
             ],
             non_interactive: true,
@@ -1525,15 +1543,41 @@ pub async fn get_bisect_state(
         if refs_out.code == 0 {
             for line in refs_out.stdout_str().lines() {
                 let mut parts = line.splitn(2, '\x1f');
-                let Some(name) = parts.next() else { continue };
+                let Some(raw_name) = parts.next() else { continue };
                 let Some(oid) = parts.next() else { continue };
+                let name = raw_name.trim().strip_prefix("refs/").unwrap_or(raw_name.trim());
                 let oid_s = oid.trim().to_string();
-                if name == "bisect/bad" {
+                if name == "bisect/bad" || name == "bad" {
                     bad_oid = Some(oid_s);
-                } else if name.starts_with("bisect/good-") {
+                } else if name.starts_with("bisect/good-") || name.starts_with("good-") {
                     good_oids.push(oid_s);
-                } else if name.starts_with("bisect/skip-") {
+                } else if name.starts_with("bisect/skip-") || name.starts_with("skip-") {
                     skip_oids.push(oid_s);
+                }
+            }
+        }
+    }
+
+    if bad_oid.is_none() {
+        if let Ok(bad_out) = runner
+            .run(RunOptions {
+                cwd: Some(repo_path),
+                args: vec![
+                    "rev-parse".into(),
+                    "--verify".into(),
+                    "--quiet".into(),
+                    "refs/bisect/bad".into(),
+                ],
+                non_interactive: true,
+                allow_nonzero: true,
+                ..Default::default()
+            })
+            .await
+        {
+            if bad_out.code == 0 {
+                let oid = bad_out.stdout_str().trim().to_string();
+                if is_hex_oid(&oid) {
+                    bad_oid = Some(oid);
                 }
             }
         }
@@ -1571,19 +1615,28 @@ pub async fn get_bisect_state(
                         // When rem == 0, bad itself is the sole remaining commit (culprit!)
                         if rem == 0 {
                             culprit_oid = Some(bad.clone());
-                            if let Ok(s_out) = runner
-                                .run_args(
-                                    repo_path,
-                                    vec!["log".into(), "-1".into(), "--format=%s".into(), bad.clone()],
-                                )
-                                .await
-                            {
-                                culprit_summary = Some(s_out.stdout_str().trim().to_string());
-                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    if culprit_oid.is_none() {
+        if let Ok(log_text) = std::fs::read_to_string(gd.join("BISECT_LOG")) {
+            culprit_oid = extract_bisect_culprit_oid(&log_text);
+        }
+    }
+
+    if let Some(ref culprit) = culprit_oid {
+        if let Ok(s_out) = runner
+            .run_args(
+                repo_path,
+                vec!["log".into(), "-1".into(), "--format=%s".into(), culprit.clone()],
+            )
+            .await
+        {
+            culprit_summary = Some(s_out.stdout_str().trim().to_string());
         }
     }
 
@@ -1790,5 +1843,25 @@ mod tests {
             split_commit_message("subj\r\n\r\nbody\r\n"),
             ("subj".into(), "body".into())
         );
+    }
+
+    #[test]
+    fn extracts_bisect_culprit_from_output_and_log() {
+        let sha = "709eeaff9057f36ff36b62cd56ec224bab129964";
+        assert_eq!(
+            extract_bisect_culprit_oid(&format!("{sha} is the first bad commit\ncommit {sha}\n")),
+            Some(sha.to_string())
+        );
+        assert_eq!(
+            extract_bisect_culprit_oid(&format!("{sha} is the first 'bad' commit\r\n")),
+            Some(sha.to_string())
+        );
+        assert_eq!(
+            extract_bisect_culprit_oid(&format!(
+                "git bisect start\n# first bad commit: [{sha}] introduce bug\n"
+            )),
+            Some(sha.to_string())
+        );
+        assert_eq!(extract_bisect_culprit_oid("Bisecting: 1 revision left"), None);
     }
 }
