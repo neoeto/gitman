@@ -12,7 +12,9 @@ use gitman_lib::git::ops_refs::{
     add_remote, checkout_branch, create_branch, get_stash_file_diff, get_stash_files, list_refs,
     list_remotes, merge_branch, remove_remote, rename_remote, save_stash, set_remote_url,
 };
-use gitman_lib::git::ops_status::{commit, get_status, stage_all};
+use gitman_lib::git::ops_status::{
+    commit, get_commit_template, get_recent_commit_messages, get_status, stage_all,
+};
 use gitman_lib::git::ops_worktree::{add_worktree, list_worktrees, lock_worktree, prune_worktrees, remove_worktree, unlock_worktree};
 use gitman_lib::git::runner::GitRunner;
 use gitman_lib::error::AppError;
@@ -918,6 +920,56 @@ async fn partial_stash_and_stash_file_preview() {
         .unwrap();
     assert_eq!(d2.additions, 1);
     assert_eq!(d2.deletions, 0);
+
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn commit_template_and_recent_messages() {
+    let repo = temp_repo_dir("commit-helper");
+    let runner = init_repo_with_commit(&repo).await;
+
+    // 1. No template initially
+    assert!(get_commit_template(&runner, &repo).await.unwrap().is_none());
+
+    // 2. Fallback .gitmessage with '#' comment lines stripped
+    std::fs::write(
+        repo.join(".gitmessage"),
+        "# comment header\nfeat(ui): \n\n# details below\n- change 1\n",
+    )
+    .unwrap();
+    let tmpl = get_commit_template(&runner, &repo).await.unwrap().unwrap();
+    assert_eq!(tmpl, "feat(ui): \n\n- change 1");
+
+    // 3. Explicit commit.template overrides .gitmessage
+    std::fs::write(repo.join("custom.tmpl"), "fix: custom template\n").unwrap();
+    runner
+        .run_args(
+            &repo,
+            vec!["config".into(), "commit.template".into(), "custom.tmpl".into()],
+        )
+        .await
+        .unwrap();
+    let custom = get_commit_template(&runner, &repo).await.unwrap().unwrap();
+    assert_eq!(custom, "fix: custom template");
+
+    // 4. Recent commit messages (preserves body & deduplicates)
+    std::fs::write(repo.join("a.txt"), "1\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "feat: add feature\n\nbody details", false, false, true)
+        .await
+        .unwrap();
+
+    std::fs::write(repo.join("a.txt"), "2\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "feat: add feature\n\nbody details", false, false, true)
+        .await
+        .unwrap();
+
+    let recent = get_recent_commit_messages(&runner, &repo, 10).await.unwrap();
+    assert_eq!(recent.len(), 2); // deduplicated ("feat: add feature" + "initial commit")
+    assert_eq!(recent[0].summary, "feat: add feature");
+    assert_eq!(recent[0].body, "body details");
 
     let _ = std::fs::remove_dir_all(&repo);
 }

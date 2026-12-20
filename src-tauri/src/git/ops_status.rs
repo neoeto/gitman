@@ -1,7 +1,8 @@
 use crate::error::AppResult;
 use crate::git::parse::{build_partial_patch, parse_status_v2_z, parse_unified_diff, ParsedDiff, RepoStatus};
 use crate::git::runner::{GitRunner, RunOptions};
-use std::path::Path;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 
 pub async fn get_status(runner: &GitRunner, repo_path: &Path) -> AppResult<RepoStatus> {
     let out = runner
@@ -224,6 +225,127 @@ pub async fn get_last_commit_message(runner: &GitRunner, repo_path: &Path) -> Ap
         .run_args(repo_path, vec!["log".into(), "-1".into(), "--pretty=%B".into()])
         .await?;
     Ok(out.stdout_str().trim_end().to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentCommitMessage {
+    pub short_oid: String,
+    pub summary: String,
+    pub body: String,
+    pub full_message: String,
+}
+
+pub async fn get_recent_commit_messages(
+    runner: &GitRunner,
+    repo_path: &Path,
+    limit: usize,
+) -> AppResult<Vec<RecentCommitMessage>> {
+    let lim = limit.clamp(1, 50);
+    let out = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec![
+                "log".into(),
+                format!("-n{lim}"),
+                "-z".into(),
+                "--format=%h%x1f%s%x1f%B".into(),
+            ],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await?;
+
+    if out.code != 0 {
+        // Unborn HEAD or empty repository
+        return Ok(Vec::new());
+    }
+
+    let mut result = Vec::new();
+    for rec in out.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let s = String::from_utf8_lossy(rec);
+        let f: Vec<&str> = s.trim_start_matches('\n').splitn(3, '\x1f').collect();
+        if f.len() < 3 {
+            continue;
+        }
+        let short_oid = f[0].to_string();
+        let full = f[2].replace("\r\n", "\n").trim_end_matches('\n').to_string();
+        let (summary, body) = crate::git::ops_rebase::split_commit_message(&full);
+        if summary.trim().is_empty() {
+            continue;
+        }
+        if result
+            .iter()
+            .any(|item: &RecentCommitMessage| item.full_message == full)
+        {
+            continue;
+        }
+        result.push(RecentCommitMessage {
+            short_oid,
+            summary,
+            body,
+            full_message: full,
+        });
+    }
+    Ok(result)
+}
+
+pub async fn get_commit_template(
+    runner: &GitRunner,
+    repo_path: &Path,
+) -> AppResult<Option<String>> {
+    let mut candidate: Option<PathBuf> = None;
+
+    if let Ok(out) = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec![
+                "config".into(),
+                "--path".into(),
+                "--get".into(),
+                "commit.template".into(),
+            ],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await
+    {
+        if out.code == 0 {
+            let raw = out.stdout_str().trim().to_string();
+            if !raw.is_empty() {
+                let p = PathBuf::from(&raw);
+                candidate = Some(if p.is_absolute() { p } else { repo_path.join(p) });
+            }
+        }
+    }
+
+    if candidate.is_none() {
+        let fallback = repo_path.join(".gitmessage");
+        if fallback.is_file() {
+            candidate = Some(fallback);
+        }
+    }
+
+    let Some(path) = candidate else {
+        return Ok(None);
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+
+    // Strip standard git template comment lines starting with '#'
+    let cleaned_lines: Vec<&str> = raw
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect();
+    let cleaned = cleaned_lines.join("\n").trim().to_string();
+    if cleaned.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(cleaned))
+    }
 }
 
 pub fn add_to_gitignore(repo_path: &Path, pattern: &str) -> AppResult<bool> {

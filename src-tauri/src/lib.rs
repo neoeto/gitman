@@ -57,6 +57,8 @@ pub fn run() {
             commands::status::apply_hunk_or_lines,
             commands::status::commit_changes,
             commands::status::get_last_commit_message,
+            commands::status::get_recent_commit_messages,
+            commands::status::get_commit_template,
             commands::status::add_to_gitignore,
             commands::status::reveal_in_file_manager,
             // History & blame

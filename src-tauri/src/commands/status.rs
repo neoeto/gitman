@@ -1,5 +1,5 @@
 use crate::error::AppResult;
-use crate::git::ops_status;
+use crate::git::ops_status::{self, RecentCommitMessage};
 use crate::git::parse::{ParsedDiff, RepoStatus};
 use crate::state::AppState;
 use std::path::Path;
@@ -155,6 +155,25 @@ pub async fn get_last_commit_message(
 ) -> AppResult<String> {
     let runner = state.runner()?;
     ops_status::get_last_commit_message(&runner, Path::new(&repo_path)).await
+}
+
+#[tauri::command]
+pub async fn get_recent_commit_messages(
+    state: State<'_, AppState>,
+    repo_path: String,
+    limit: usize,
+) -> AppResult<Vec<RecentCommitMessage>> {
+    let runner = state.runner()?;
+    ops_status::get_recent_commit_messages(&runner, Path::new(&repo_path), limit).await
+}
+
+#[tauri::command]
+pub async fn get_commit_template(
+    state: State<'_, AppState>,
+    repo_path: String,
+) -> AppResult<Option<String>> {
+    let runner = state.runner()?;
+    ops_status::get_commit_template(&runner, Path::new(&repo_path)).await
 }
 
 #[tauri::command]

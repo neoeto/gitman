@@ -140,6 +140,13 @@ export interface StashFileChange {
   isUntracked: boolean;
 }
 
+export interface RecentCommitMessage {
+  shortOid: string;
+  summary: string;
+  body: string;
+  fullMessage: string;
+}
+
 export interface ReflogEntry {
   selector: string;
   oid: string;

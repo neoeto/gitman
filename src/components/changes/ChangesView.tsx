@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import {
   AlertTriangle,
   Archive,
@@ -6,9 +7,11 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   Copy,
   EyeOff,
   FileSearch,
+  FileText,
   Folder,
   FolderOpen,
   FolderTree,
@@ -27,7 +30,7 @@ import {
   type FileTreeFolder,
   type FileTreeNode,
 } from "@/lib/fileTree";
-import type { ParsedDiff, StatusEntry } from "@/lib/types";
+import type { ParsedDiff, RecentCommitMessage, StatusEntry } from "@/lib/types";
 import {
   activeRepoPath,
   attachSheen,
@@ -69,6 +72,11 @@ export function ChangesView() {
   const [signOff, setSignOff] = createSignal(false);
   const [noVerify, setNoVerify] = createSignal(false);
   const [committing, setCommitting] = createSignal(false);
+  const [commitTemplate, setCommitTemplate] = createSignal<string | null>(null);
+  const [recentMessages, setRecentMessages] = createSignal<RecentCommitMessage[]>([]);
+  const [recentMenuPos, setRecentMenuPos] = createSignal<{ left: number; bottom: number } | null>(
+    null
+  );
   const [fileFilter, setFileFilter] = createSignal("");
   const [collapsedFolders, setCollapsedFolders] = createSignal<Set<string>>(new Set());
   const [fileMenu, setFileMenu] = createSignal<{
@@ -86,8 +94,22 @@ export function ChangesView() {
 
   let containerRef: HTMLDivElement | undefined;
   let leftColRef: HTMLDivElement | undefined;
+  let summaryInputRef: HTMLInputElement | undefined;
+  let recentBtnRef: HTMLButtonElement | undefined;
+  let recentPopoverRef: HTMLDivElement | undefined;
   let startLeftWidth = layout.changesLeftWidth;
   let startComposerHeight = layout.changesComposerHeight;
+
+  const CONVENTIONAL_TYPES = [
+    "feat",
+    "fix",
+    "refactor",
+    "chore",
+    "docs",
+    "style",
+    "test",
+    "perf",
+  ] as const;
 
   const clampLeftWidth = (next: number) => {
     const totalW = containerRef?.clientWidth ?? window.innerWidth;
@@ -130,17 +152,110 @@ export function ChangesView() {
   createEffect(
     on(
       activeRepoPath,
-      () => {
+      (p) => {
         setSelected(null);
         setDiff(null);
         setFileFilter("");
         setCollapsedFolders(new Set<string>());
         setFileMenu(null);
         setFolderMenu(null);
-      },
-      { defer: true }
+        setRecentMenuPos(null);
+        setCommitTemplate(null);
+        setRecentMessages([]);
+        if (p) {
+          void ipc
+            .getCommitTemplate(p)
+            .then((tmpl) => setCommitTemplate(tmpl))
+            .catch(() => {});
+        }
+      }
     )
   );
+
+  // Dismiss Recent Commit Messages popover on outside click / Escape
+  createEffect(() => {
+    if (!recentMenuPos()) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (recentPopoverRef?.contains(e.target as Node)) return;
+      if (recentBtnRef?.contains(e.target as Node)) return;
+      setRecentMenuPos(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setRecentMenuPos(null);
+      }
+    };
+    const onDismiss = () => setRecentMenuPos(null);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", onDismiss);
+    onCleanup(() => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", onDismiss);
+    });
+  });
+
+  const activeConventionalType = () => {
+    const m = summary().match(/^([a-z]+)(?:\([^)]*\))?!?:\s*/i);
+    return m ? m[1].toLowerCase() : null;
+  };
+
+  const applyConventionalPrefix = (type: string) => {
+    const cur = summary();
+    const match = cur.match(/^([a-z]+)(\([^)]*\))?(!?):\s*(.*)$/i);
+    if (match) {
+      const scope = match[2] ?? "";
+      const bang = match[3] ?? "";
+      const rest = match[4] ?? "";
+      if (match[1].toLowerCase() === type) {
+        // Clicking the already-active prefix toggles it off cleanly
+        setSummary(rest);
+      } else {
+        setSummary(`${type}${scope}${bang}: ${rest}`);
+      }
+    } else {
+      setSummary(`${type}: ${cur}`);
+    }
+    requestAnimationFrame(() => {
+      summaryInputRef?.focus();
+      const len = summary().length;
+      summaryInputRef?.setSelectionRange(len, len);
+    });
+  };
+
+  const applyTemplateToComposer = () => {
+    const tmpl = commitTemplate();
+    if (!tmpl) return;
+    const lines = tmpl.replace(/\r\n/g, "\n").split("\n");
+    setSummary(lines[0] ?? "");
+    setBody(lines.slice(1).join("\n").replace(/^\n+/, ""));
+    notify("info", t("commitTemplateApplied"));
+    requestAnimationFrame(() => summaryInputRef?.focus());
+  };
+
+  const toggleRecentPopover = async () => {
+    if (recentMenuPos()) {
+      setRecentMenuPos(null);
+      return;
+    }
+    const p = activeRepoPath();
+    if (!p) return;
+    const rect = recentBtnRef?.getBoundingClientRect();
+    if (rect) {
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - 328));
+      const bottom = Math.max(8, window.innerHeight - rect.top + 6);
+      setRecentMenuPos({ left, bottom });
+    }
+    try {
+      const list = await ipc.getRecentCommitMessages(p, 15);
+      setRecentMessages(list);
+    } catch (err) {
+      handleError(err);
+    }
+  };
 
   createEffect(() => {
     const sel = selected();
@@ -1070,27 +1185,101 @@ export function ChangesView() {
 
         {/* Commit Composer */}
         <div
-          class="glass-content flex shrink-0 flex-col gap-2 overflow-hidden rounded-xl p-2.5"
+          class="glass-content flex shrink-0 flex-col gap-1.5 overflow-hidden rounded-xl p-2.5"
           style={{
             height: `${layout.changesComposerHeight}px`,
             "max-height": "68%",
           }}
         >
-          <input
-            class="glass-input w-full shrink-0 text-[12px]"
-            placeholder={t("commitSummary")}
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck={false}
-            autocorrect="off"
-            value={summary()}
-            onInput={(e) => setSummary(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") void handleCommit();
-            }}
-          />
+          {/* Commit Message Assistant Strip: Conventional Commits + Template + Recent */}
+          <div class="flex shrink-0 items-center justify-between gap-1">
+            <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+              <For each={CONVENTIONAL_TYPES}>
+                {(ctype) => {
+                  const isActive = () => activeConventionalType() === ctype;
+                  return (
+                    <button
+                      type="button"
+                      class="shrink-0 rounded-md px-1.5 py-[1px] font-mono text-[10px] font-medium transition-colors cursor-pointer"
+                      style={
+                        isActive()
+                          ? { background: "var(--accent)", color: "#fff" }
+                          : {
+                              background: "var(--glass-pill-bg)",
+                              color: "var(--text-secondary)",
+                            }
+                      }
+                      title={`${ctype}: `}
+                      onClick={() => applyConventionalPrefix(ctype)}
+                    >
+                      {ctype}
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              <Show when={commitTemplate()}>
+                <button
+                  type="button"
+                  class="glass-btn !py-0.5 !px-1.5 text-[10.5px]"
+                  style={{ color: "var(--purple)" }}
+                  title={t("commitTemplateHint")}
+                  onClick={applyTemplateToComposer}
+                >
+                  <FileText size={10.5} />
+                  <span>{t("commitTemplateBtn")}</span>
+                </button>
+              </Show>
+              <button
+                ref={recentBtnRef}
+                type="button"
+                class={`glass-btn !py-0.5 !px-1.5 text-[10.5px] ${
+                  recentMenuPos() ? "!border-[var(--accent)]" : ""
+                }`}
+                style={
+                  recentMenuPos()
+                    ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                    : undefined
+                }
+                title={t("recentCommitMessagesHint")}
+                onClick={() => void toggleRecentPopover()}
+              >
+                <Clock size={10.5} />
+                <span>{t("recentCommitMessages")}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="relative flex shrink-0 items-center">
+            <input
+              ref={summaryInputRef}
+              class="glass-input w-full !pr-8 text-[12px]"
+              placeholder={t("commitSummary")}
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              autocorrect="off"
+              value={summary()}
+              onInput={(e) => setSummary(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") void handleCommit();
+              }}
+            />
+            <Show when={summary().length > 0}>
+              <span
+                class="pointer-events-none absolute right-2 font-mono text-[10px]"
+                style={{
+                  color:
+                    summary().trim().length > 72 ? "var(--warning)" : "var(--text-muted)",
+                }}
+              >
+                {summary().trim().length}
+              </span>
+            </Show>
+          </div>
           <textarea
-            class="glass-input w-full flex-1 min-h-[48px] resize-none text-[12px]"
+            class="glass-input w-full flex-1 min-h-[42px] resize-none text-[12px]"
             placeholder={t("commitBody")}
             autocomplete="off"
             autocapitalize="off"
@@ -1098,6 +1287,9 @@ export function ChangesView() {
             autocorrect="off"
             value={body()}
             onInput={(e) => setBody(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") void handleCommit();
+            }}
           />
           <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
             <label class="flex items-center gap-1 cursor-pointer">
@@ -1203,6 +1395,78 @@ export function ChangesView() {
         items={buildFolderMenuItems()}
         onClose={() => setFolderMenu(null)}
       />
+
+      {/* Recent Commit Messages Popover */}
+      <Show when={recentMenuPos()}>
+        {(pos) => (
+          <Portal>
+            <div
+              ref={recentPopoverRef}
+              class="glass-context-menu glass-float flex max-h-72 w-80 flex-col rounded-xl p-1.5 select-none"
+              style={{
+                position: "fixed",
+                left: `${pos().left}px`,
+                bottom: `${pos().bottom}px`,
+                "z-index": 70,
+              }}
+            >
+              <div class="mb-1 flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-[var(--text-secondary)]">
+                <span class="flex items-center gap-1.5">
+                  <Clock size={12} style={{ color: "var(--accent)" }} />
+                  {t("recentCommitMessages")}
+                </span>
+                <button
+                  type="button"
+                  class="rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                  onClick={() => setRecentMenuPos(null)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+              <div class="glass-context-sep !mt-0" />
+              <div class="flex-1 overflow-y-auto space-y-0.5">
+                <Show
+                  when={recentMessages().length > 0}
+                  fallback={
+                    <div class="py-6 text-center text-[11.5px] text-[var(--text-muted)]">
+                      {t("recentCommitMessagesEmpty")}
+                    </div>
+                  }
+                >
+                  <For each={recentMessages()}>
+                    {(item) => (
+                      <button
+                        type="button"
+                        class="glass-context-item !items-start !flex-col !gap-0.5"
+                        onClick={() => {
+                          setSummary(item.summary);
+                          setBody(item.body);
+                          setRecentMenuPos(null);
+                          requestAnimationFrame(() => summaryInputRef?.focus());
+                        }}
+                      >
+                        <div class="flex w-full items-center gap-1.5">
+                          <span class="shrink-0 font-mono text-[10px] text-[var(--accent)]">
+                            {item.shortOid}
+                          </span>
+                          <span class="truncate text-[11.5px] font-medium">
+                            {item.summary}
+                          </span>
+                        </div>
+                        <Show when={item.body}>
+                          <span class="w-full truncate pl-10 text-[10.5px] opacity-60">
+                            {item.body.split("\n")[0]}
+                          </span>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </Show>
+              </div>
+            </div>
+          </Portal>
+        )}
+      </Show>
     </div>
   );
 }

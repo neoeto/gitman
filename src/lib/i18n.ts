@@ -387,6 +387,12 @@ const dict = {
     stashMessagePromptLabel: "储藏说明（可选）",
     stashMessagePromptPlaceholder: "输入备注以便后续查找（可留空）",
     stashSaved: "已保存储藏",
+    commitTemplateBtn: "模板",
+    commitTemplateHint: "应用仓库提交模板 (.gitmessage / commit.template)",
+    commitTemplateApplied: "已载入提交模板",
+    recentCommitMessages: "最近提交",
+    recentCommitMessagesHint: "快速复用最近的提交说明",
+    recentCommitMessagesEmpty: "暂无最近提交记录",
   },
   "en-US": {
     appName: "GitMan",
@@ -774,6 +780,12 @@ const dict = {
     stashMessagePromptLabel: "Stash message (optional)",
     stashMessagePromptPlaceholder: "Optional description (leave blank for default)",
     stashSaved: "Stash saved",
+    commitTemplateBtn: "Template",
+    commitTemplateHint: "Insert repository commit template (.gitmessage / commit.template)",
+    commitTemplateApplied: "Commit template loaded",
+    recentCommitMessages: "Recent",
+    recentCommitMessagesHint: "Reuse a recent commit message",
+    recentCommitMessagesEmpty: "No recent commit messages",
   },
 } as const;
 

@@ -17,6 +17,7 @@ import type {
   ParsedDiff,
   Preferences,
   RebaseStep,
+  RecentCommitMessage,
   RefItem,
   ReflogEntry,
   RemoteInfo,
@@ -153,6 +154,10 @@ export const ipc = {
     }),
   getLastCommitMessage: (repoPath: string) =>
     invoke<string>("get_last_commit_message", { repoPath }),
+  getRecentCommitMessages: (repoPath: string, limit = 15) =>
+    invoke<RecentCommitMessage[]>("get_recent_commit_messages", { repoPath, limit }),
+  getCommitTemplate: (repoPath: string) =>
+    invoke<string | null>("get_commit_template", { repoPath }),
   addToGitignore: (repoPath: string, pattern: string) =>
     invoke<boolean>("add_to_gitignore", { repoPath, pattern }),
   revealInFileManager: (repoPath: string, relativePath?: string | null) =>
