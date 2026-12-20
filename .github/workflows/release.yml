@@ -111,6 +111,25 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Sync app version from release tag
+        shell: bash
+        env:
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG=""
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG_NAME}" ]]; then
+            RELEASE_TAG="${INPUT_TAG_NAME}"
+          fi
+          if [[ -n "${RELEASE_TAG}" ]]; then
+            echo "Syncing version from release tag: ${RELEASE_TAG}"
+            node scripts/sync-version.mjs "${RELEASE_TAG}"
+          else
+            echo "No release tag specified; keeping repository version."
+          fi
+
       - name: Typecheck & build frontend
         run: pnpm typecheck && pnpm build
 
