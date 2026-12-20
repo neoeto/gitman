@@ -783,15 +783,16 @@ export function Sidebar() {
     <aside class="glass-panel flex flex-1 min-w-0 flex-col overflow-hidden rounded-2xl m-2 mr-0">
       {/* Quick Repo actions */}
       <div class="flex items-center gap-1.5 border-b p-2" style={{ "border-color": "var(--divider)" }}>
-        <button class="glass-btn flex-1 !py-1 text-[11.5px]" onClick={() => void handleOpenRepo()}>
+        <button class="glass-btn flex-1 !py-1 !px-2 text-[11.5px]" onClick={() => void handleOpenRepo()} title={t("openLocalRepo")}>
           <FolderPlus size={12} />
-          <span>{t("openRepo")}</span>
+          <span class="truncate">{t("openRepo")}</span>
         </button>
-        <button class="glass-btn !py-1 !px-2 text-[11.5px]" onClick={() => setCloneModalOpen(true)} title={t("cloneRepo")}>
+        <button class="glass-btn flex-1 !py-1 !px-2 text-[11.5px]" onClick={() => setCloneModalOpen(true)} title={t("cloneFromUrl")}>
           <Cloud size={12} />
+          <span class="truncate">{t("cloneRepo")}</span>
         </button>
         <button
-          class="glass-btn !py-1 !px-1.5 text-[11.5px]"
+          class="glass-btn !py-1 !px-1.5 text-[11.5px] shrink-0"
           onClick={() => setSidebarCollapsed(true)}
           title={`${t("toggleSidebar")} (⌘\\)`}
         >

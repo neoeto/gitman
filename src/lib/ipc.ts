@@ -69,12 +69,20 @@ export const ipc = {
     jobId: string,
     url: string,
     targetDir: string,
+    options?: {
+      branch?: string | null;
+      depth?: number | null;
+      recurseSubmodules?: boolean;
+    },
     onLine?: (line: string) => void
   ) =>
     invoke<string>("clone_repository", {
       jobId,
       url,
       targetDir,
+      branch: options?.branch ?? null,
+      depth: options?.depth ?? null,
+      recurseSubmodules: options?.recurseSubmodules ?? false,
       onProgress: makeChannel(onLine),
     }),
   cancelJob: (jobId: string) => invoke<void>("cancel_job", { jobId }),

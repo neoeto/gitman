@@ -181,19 +181,80 @@ pub async fn init_repository(state: State<'_, AppState>, path: String) -> AppRes
     Ok(path)
 }
 
+pub fn build_clone_args(
+    url: &str,
+    target_dir: &str,
+    branch: Option<&str>,
+    depth: Option<u32>,
+    recurse_submodules: bool,
+) -> AppResult<Vec<String>> {
+    let url_trim = url.trim();
+    if url_trim.is_empty() || url_trim.starts_with('-') {
+        return Err(AppError::InvalidInput("Invalid repository URL".into()));
+    }
+    let target_trim = target_dir.trim();
+    if target_trim.is_empty() || target_trim.starts_with('-') {
+        return Err(AppError::InvalidInput("Invalid target directory".into()));
+    }
+
+    let mut args = vec!["clone".into(), "--progress".into()];
+    if let Some(b) = branch.map(str::trim).filter(|s| !s.is_empty()) {
+        if b.starts_with('-') {
+            return Err(AppError::InvalidInput("Invalid branch name".into()));
+        }
+        args.push("--branch".into());
+        args.push(b.to_string());
+    }
+    if let Some(d) = depth.filter(|&n| n > 0) {
+        args.push("--depth".into());
+        args.push(d.to_string());
+    }
+    if recurse_submodules {
+        args.push("--recurse-submodules".into());
+    }
+    args.push("--".into());
+    args.push(url_trim.to_string());
+    args.push(target_trim.to_string());
+    Ok(args)
+}
+
 #[tauri::command]
 pub async fn clone_repository(
     state: State<'_, AppState>,
     job_id: String,
     url: String,
     target_dir: String,
+    branch: Option<String>,
+    depth: Option<u32>,
+    recurse_submodules: Option<bool>,
     on_progress: Channel<String>,
 ) -> AppResult<String> {
     let runner = state.runner()?;
-    let url_trim = url.trim();
-    if url_trim.is_empty() || url_trim.starts_with('-') {
-        return Err(AppError::InvalidInput("Invalid repository URL".into()));
+    let target_path = Path::new(target_dir.trim());
+    if target_path.exists() {
+        let non_empty = target_path.is_file()
+            || fs::read_dir(target_path)
+                .map(|mut it| it.next().is_some())
+                .unwrap_or(true);
+        if non_empty {
+            return Err(AppError::InvalidInput(format!(
+                "Target path already exists and is not empty: {}",
+                target_path.display()
+            )));
+        }
+    } else if let Some(parent) = target_path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            fs::create_dir_all(parent)?;
+        }
     }
+
+    let args = build_clone_args(
+        &url,
+        &target_dir,
+        branch.as_deref(),
+        depth,
+        recurse_submodules.unwrap_or(false),
+    )?;
 
     let token = CancellationToken::new();
     state.active_jobs.insert(job_id.clone(), token.clone());
@@ -202,13 +263,7 @@ pub async fn clone_repository(
         .run_streaming(
             RunOptions {
                 cwd: None,
-                args: vec![
-                    "clone".into(),
-                    "--progress".into(),
-                    "--".into(),
-                    url_trim.to_string(),
-                    target_dir.clone(),
-                ],
+                args,
                 non_interactive: true,
                 cancel: Some(token),
                 ..Default::default()
@@ -416,7 +471,7 @@ pub fn clear_git_command_logs(state: State<'_, AppState>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_base64, is_safe_filename};
+    use super::{build_clone_args, encode_base64, is_safe_filename};
 
     #[test]
     fn base64_encodes_rfc4648_vectors() {
@@ -434,5 +489,39 @@ mod tests {
         assert!(!is_safe_filename("../secret.png"));
         assert!(!is_safe_filename("a/b.png"));
         assert!(!is_safe_filename("a\\b.png"));
+    }
+
+    #[test]
+    fn builds_and_validates_clone_args() {
+        let args = build_clone_args(
+            "https://github.com/org/repo.git",
+            "/tmp/repo",
+            Some("develop"),
+            Some(1),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            args,
+            vec![
+                "clone",
+                "--progress",
+                "--branch",
+                "develop",
+                "--depth",
+                "1",
+                "--recurse-submodules",
+                "--",
+                "https://github.com/org/repo.git",
+                "/tmp/repo",
+            ]
+        );
+
+        assert!(build_clone_args("-u/evil", "/tmp/repo", None, None, false).is_err());
+        assert!(build_clone_args("https://example.com/a.git", "-bad", None, None, false).is_err());
+        assert!(
+            build_clone_args("https://example.com/a.git", "/tmp/a", Some("-x"), None, false)
+                .is_err()
+        );
     }
 }

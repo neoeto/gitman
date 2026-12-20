@@ -1,8 +1,11 @@
-import { For, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import {
   ArrowDown,
   ArrowUp,
+  CloudDownload,
   Command,
+  FolderGit2,
   FolderPlus,
   GitBranch,
   Layers,
@@ -26,6 +29,7 @@ import {
   refreshAllActiveRepo,
   repoStatus,
   runWithProgress,
+  setCloneModalOpen,
   setPaletteOpen,
   setSettingsOpen,
   setSidebarCollapsed,
@@ -36,12 +40,71 @@ import {
 } from "@/stores/appStore";
 
 export function TitleBar() {
+  const [addMenuOpen, setAddMenuOpen] = createSignal(false);
+  const [addMenuPos, setAddMenuPos] = createSignal({ top: 44, left: 80 });
+  let addBtnRef: HTMLButtonElement | undefined;
+  let addMenuRef: HTMLDivElement | undefined;
+
   const handleOpenRepo = async () => {
+    setAddMenuOpen(false);
     const selected = await open({ directory: true, multiple: false });
     if (typeof selected === "string") {
       await openPathAsTab(selected);
     }
   };
+
+  const handleInitRepo = async () => {
+    setAddMenuOpen(false);
+    const selected = await open({ directory: true, multiple: false });
+    if (typeof selected === "string") {
+      await ipc.initRepository(selected);
+      await openPathAsTab(selected);
+    }
+  };
+
+  const toggleAddMenu = () => {
+    if (addMenuOpen()) {
+      setAddMenuOpen(false);
+      return;
+    }
+    if (addBtnRef) {
+      const rect = addBtnRef.getBoundingClientRect();
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - 260));
+      setAddMenuPos({ top: rect.bottom + 6, left });
+    }
+    setAddMenuOpen(true);
+  };
+
+  createEffect(() => {
+    if (!addMenuOpen()) return;
+    let rafId = 0;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        (addMenuRef && target && addMenuRef.contains(target)) ||
+        (addBtnRef && target && addBtnRef.contains(target))
+      ) {
+        return;
+      }
+      setAddMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setAddMenuOpen(false);
+      }
+    };
+    rafId = requestAnimationFrame(() => {
+      window.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("keydown", onKeyDown, true);
+    });
+    onCleanup(() => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    });
+  });
 
   const handleFetch = async () => {
     const p = activeRepoPath();
@@ -115,14 +178,73 @@ export function TitleBar() {
           )}
         </For>
         <button
+          ref={addBtnRef}
           class="glass-btn !p-1.5 !rounded-full shrink-0"
-          title={t("openRepo")}
-          onClick={() => void handleOpenRepo()}
-          ref={attachSheen}
+          title={t("addProject")}
+          onClick={toggleAddMenu}
         >
           <Plus size={13} />
         </button>
       </div>
+
+      <Show when={addMenuOpen()}>
+        <Portal>
+          <div
+            ref={addMenuRef}
+            class="glass-float glass-refract-rim glass-select-menu rounded-xl p-1.5 w-[248px]"
+            style={{
+              position: "fixed",
+              "z-index": 80,
+              top: `${addMenuPos().top}px`,
+              left: `${addMenuPos().left}px`,
+            }}
+          >
+            <button
+              type="button"
+              class="glass-context-item !items-start !py-2"
+              onClick={() => void handleOpenRepo()}
+            >
+              <FolderPlus size={14} class="mt-0.5 shrink-0" style={{ color: "var(--accent)" }} />
+              <div class="min-w-0 flex-1">
+                <div class="font-medium leading-tight">{t("openLocalRepo")}</div>
+                <div class="mt-0.5 text-[10.5px] text-[var(--text-muted)] leading-snug">
+                  {t("openLocalRepoDesc")}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              class="glass-context-item !items-start !py-2"
+              onClick={() => {
+                setAddMenuOpen(false);
+                setCloneModalOpen(true);
+              }}
+            >
+              <CloudDownload size={14} class="mt-0.5 shrink-0" style={{ color: "var(--purple)" }} />
+              <div class="min-w-0 flex-1">
+                <div class="font-medium leading-tight">{t("cloneFromUrl")}</div>
+                <div class="mt-0.5 text-[10.5px] text-[var(--text-muted)] leading-snug">
+                  {t("cloneFromUrlDesc")}
+                </div>
+              </div>
+            </button>
+            <div class="my-1 border-t" style={{ "border-color": "var(--divider)" }} />
+            <button
+              type="button"
+              class="glass-context-item !items-start !py-2"
+              onClick={() => void handleInitRepo()}
+            >
+              <FolderGit2 size={14} class="mt-0.5 shrink-0 opacity-75" />
+              <div class="min-w-0 flex-1">
+                <div class="font-medium leading-tight">{t("initRepo")}</div>
+                <div class="mt-0.5 text-[10.5px] text-[var(--text-muted)] leading-snug">
+                  {t("initRepoDesc")}
+                </div>
+              </div>
+            </button>
+          </div>
+        </Portal>
+      </Show>
 
       {/* Sync & Utility Pills */}
       <div class="flex shrink-0 items-center gap-1.5">
@@ -192,6 +314,14 @@ export function TitleBar() {
           >
             <FolderPlus size={12} />
             <span>{t("openRepo")}</span>
+          </button>
+          <button
+            class="glass-btn !py-1 !px-2.5 text-[12px]"
+            onClick={() => setCloneModalOpen(true)}
+            ref={attachSheen}
+          >
+            <CloudDownload size={12} />
+            <span>{t("cloneRepo")}</span>
           </button>
         </Show>
 
