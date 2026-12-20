@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Cloud,
   Copy,
+  Eye,
   FolderGit2,
   FolderOpen,
   FolderPlus,
@@ -49,6 +50,7 @@ import {
   setRebaseModalOnto,
   setRemotesModal,
   setSidebarCollapsed,
+  setStashPreviewTarget,
   stashes,
   t,
   worktrees,
@@ -72,6 +74,15 @@ export function Sidebar() {
   const [newBranchName, setNewBranchName] = createSignal<string | null>(null);
   const [newTagName, setNewTagName] = createSignal<string | null>(null);
   const [newStashMsg, setNewStashMsg] = createSignal<string | null>(null);
+  const [stashFilter, setStashFilter] = createSignal("");
+
+  const filteredStashes = createMemo(() => {
+    const q = stashFilter().trim().toLowerCase();
+    if (!q) return stashes();
+    return stashes().filter(
+      (s) => s.message.toLowerCase().includes(q) || s.refName.toLowerCase().includes(q)
+    );
+  });
 
   type SidebarMenuState =
     | { kind: "repo"; repo: RepoEntry; x: number; y: number }
@@ -303,9 +314,16 @@ export function Sidebar() {
       return [
         {
           kind: "item",
-          label: t("popStash"),
-          icon: <Play size={13} style={{ color: "var(--accent)" }} />,
+          label: t("previewStash"),
+          icon: <Eye size={13} style={{ color: "var(--accent)" }} />,
           accent: true,
+          onSelect: () => setStashPreviewTarget(st),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("popStash"),
+          icon: <Play size={13} class="opacity-75" />,
           onSelect: async () => {
             await ipc.applyStash(p, st.refName, true).catch(handleError);
             await refreshAllActiveRepo();
@@ -1069,7 +1087,21 @@ export function Sidebar() {
                     />
                   </div>
                 </Show>
-                <For each={stashes()}>
+                <Show when={stashes().length >= 3}>
+                  <div class="px-1 pb-1">
+                    <input
+                      class="glass-input w-full !py-0.5 !px-2 text-[11px]"
+                      placeholder={t("stashSearchPlaceholder")}
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      autocorrect="off"
+                      value={stashFilter()}
+                      onInput={(e) => setStashFilter(e.currentTarget.value)}
+                    />
+                  </div>
+                </Show>
+                <For each={filteredStashes()}>
                   {(st) => {
                     const isMenuTarget = () =>
                       sidebarMenu()?.kind === "stash" &&
@@ -1081,6 +1113,7 @@ export function Sidebar() {
                         background: isMenuTarget() ? "var(--glass-pill-hover)" : undefined,
                         "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
                       }}
+                      onClick={() => setStashPreviewTarget(st)}
                       onMouseDown={preventContextMenuSelection}
                       onContextMenu={(e) =>
                         openSidebarContextMenu({ kind: "stash", stash: st, x: e.clientX, y: e.clientY }, e)
@@ -1092,7 +1125,8 @@ export function Sidebar() {
                       </span>
                       <button
                         class="hidden group-hover:inline text-[10px] px-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
-                        onClick={async () => {
+                        onClick={async (e) => {
+                          e.stopPropagation();
                           const p = activeRepoPath();
                           if (!p) return;
                           await ipc.applyStash(p, st.refName, true).catch(handleError);

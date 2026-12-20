@@ -9,8 +9,8 @@ use gitman_lib::git::ops_rebase::{
     inspect_edit_commit_message, reword_commit, squash_commits,
 };
 use gitman_lib::git::ops_refs::{
-    add_remote, checkout_branch, create_branch, list_refs, list_remotes, merge_branch,
-    remove_remote, rename_remote, set_remote_url,
+    add_remote, checkout_branch, create_branch, get_stash_file_diff, get_stash_files, list_refs,
+    list_remotes, merge_branch, remove_remote, rename_remote, save_stash, set_remote_url,
 };
 use gitman_lib::git::ops_status::{commit, get_status, stage_all};
 use gitman_lib::git::ops_worktree::{add_worktree, list_worktrees, lock_worktree, prune_worktrees, remove_worktree, unlock_worktree};
@@ -873,6 +873,51 @@ async fn file_history_tracks_renames_and_pagination() {
     assert_eq!(page2.entries[1].summary, "create alpha");
     assert_eq!(page2.entries[1].status, "A");
     assert_eq!(page2.entries[1].file_path, "alpha.txt");
+
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn partial_stash_and_stash_file_preview() {
+    let repo = temp_repo_dir("stash-preview");
+    let runner = init_repo_with_commit(&repo).await;
+
+    // Modify tracked file + add two untracked files
+    std::fs::write(repo.join("app.txt"), "line1\nchanged\nline3\n").unwrap();
+    std::fs::write(repo.join("keep_me.txt"), "stay in worktree\n").unwrap();
+    std::fs::write(repo.join("stash_me.txt"), "go into stash\n").unwrap();
+
+    // Partial stash only app.txt and stash_me.txt (leaving keep_me.txt untouched!)
+    let paths = vec!["app.txt".to_string(), "stash_me.txt".to_string()];
+    save_stash(&runner, &repo, Some("partial stash"), true, false, Some(&paths))
+        .await
+        .unwrap();
+
+    assert!(repo.join("keep_me.txt").is_file());
+    assert!(!repo.join("stash_me.txt").exists());
+
+    // Inspect stash files (both tracked + untracked)
+    let files = get_stash_files(&runner, &repo, "stash@{0}").await.unwrap();
+    assert_eq!(files.len(), 2);
+    let tracked = files.iter().find(|f| f.path == "app.txt").unwrap();
+    assert_eq!(tracked.status, "M");
+    assert!(!tracked.is_untracked);
+    let untracked = files.iter().find(|f| f.path == "stash_me.txt").unwrap();
+    assert_eq!(untracked.status, "A");
+    assert!(untracked.is_untracked);
+
+    // Fetch per-file diffs for both tracked and untracked files
+    let d1 = get_stash_file_diff(&runner, &repo, "stash@{0}", "app.txt", false, false, 3)
+        .await
+        .unwrap();
+    assert_eq!(d1.additions, 1);
+    assert_eq!(d1.deletions, 1);
+
+    let d2 = get_stash_file_diff(&runner, &repo, "stash@{0}", "stash_me.txt", true, false, 3)
+        .await
+        .unwrap();
+    assert_eq!(d2.additions, 1);
+    assert_eq!(d2.deletions, 0);
 
     let _ = std::fs::remove_dir_all(&repo);
 }

@@ -91,6 +91,8 @@ pub fn run() {
             commands::refs::drop_stash,
             commands::refs::stash_to_branch,
             commands::refs::show_stash_diff,
+            commands::refs::get_stash_files,
+            commands::refs::get_stash_file_diff,
             // Worktrees
             commands::worktree::list_worktrees,
             commands::worktree::add_worktree,

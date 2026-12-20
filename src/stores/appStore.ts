@@ -100,6 +100,7 @@ export const [fileHistoryTarget, setFileHistoryTarget] = createSignal<{
   filePath: string;
   initialOid?: string | null;
 } | null>(null);
+export const [stashPreviewTarget, setStashPreviewTarget] = createSignal<StashItem | null>(null);
 export interface CompareRequest {
   seq: number;
   baseRev?: string;
@@ -271,7 +272,8 @@ export async function initApp() {
           remotesModal() !== null ||
           rebaseModalOnto() !== null ||
           blameTarget() !== null ||
-          fileHistoryTarget() !== null;
+          fileHistoryTarget() !== null ||
+          stashPreviewTarget() !== null;
         setPaletteOpen(false);
         setSettingsOpen(false);
         setCloneModalOpen(false);
@@ -280,6 +282,7 @@ export async function initApp() {
         setRebaseModalOnto(null);
         setBlameTarget(null);
         setFileHistoryTarget(null);
+        setStashPreviewTarget(null);
         if (!hadModal && conflictMaximized()) {
           setConflictMaximized(false);
         }

@@ -133,6 +133,13 @@ export interface StashItem {
   authorTime: number;
 }
 
+export interface StashFileChange {
+  status: string;
+  path: string;
+  origPath: string | null;
+  isUntracked: boolean;
+}
+
 export interface ReflogEntry {
   selector: string;
   oid: string;

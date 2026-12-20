@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import {
   AlertTriangle,
+  Archive,
   Check,
   ChevronRight,
   ChevronsDownUp,
@@ -49,7 +50,7 @@ import {
   type ContextMenuEntry,
   preventContextMenuSelection,
 } from "@/components/common/ContextMenu";
-import { confirmDialog } from "@/stores/dialogStore";
+import { confirmDialog, promptDialog } from "@/stores/dialogStore";
 import {
   clampNumber,
   LAYOUT_LIMITS,
@@ -246,6 +247,27 @@ export function ChangesView() {
     return `${base}${sep}${rel}`;
   };
 
+  const handleStashPaths = async (paths: string[], title: string, detail: string) => {
+    const rp = activeRepoPath();
+    if (!rp || paths.length === 0) return;
+    const msg = await promptDialog({
+      title,
+      detail,
+      label: t("stashMessagePromptLabel"),
+      placeholder: t("stashMessagePromptPlaceholder"),
+      allowEmpty: true,
+      confirmLabel: t("saveStash"),
+    });
+    if (msg === null) return;
+    try {
+      await ipc.saveStash(rp, msg || null, true, false, paths);
+      notify("success", t("stashSaved"));
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
   const openFileHistory = (filePath: string) => {
     setFileHistoryTarget({ filePath });
   };
@@ -279,6 +301,12 @@ export function ChangesView() {
           await refreshAllActiveRepo();
         },
       });
+      items.push({
+        kind: "item",
+        label: t("stashThisFile"),
+        icon: <Archive size={13} class="opacity-75" />,
+        onSelect: () => void handleStashPaths([entry.path], t("stashThisFile"), entry.path),
+      });
     } else {
       items.push(
         {
@@ -290,6 +318,12 @@ export function ChangesView() {
             await ipc.stageFiles(rp, [entry.path]).catch(handleError);
             await refreshAllActiveRepo();
           },
+        },
+        {
+          kind: "item",
+          label: t("stashThisFile"),
+          icon: <Archive size={13} class="opacity-75" />,
+          onSelect: () => void handleStashPaths([entry.path], t("stashThisFile"), entry.path),
         },
         {
           kind: "item",
@@ -481,13 +515,26 @@ export function ChangesView() {
     const items: ContextMenuEntry[] = [];
 
     if (section === "staged") {
-      items.push({
-        kind: "item",
-        label: `${t("unstageFolder")} (${folder.entries.length})`,
-        icon: <Minus size={13} style={{ color: "var(--accent)" }} />,
-        accent: true,
-        onSelect: () => void handleUnstageFolder(folder),
-      });
+      items.push(
+        {
+          kind: "item",
+          label: `${t("unstageFolder")} (${folder.entries.length})`,
+          icon: <Minus size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: () => void handleUnstageFolder(folder),
+        },
+        {
+          kind: "item",
+          label: `${t("stashThisFolder")} (${folder.entries.length})`,
+          icon: <Archive size={13} class="opacity-75" />,
+          onSelect: () =>
+            void handleStashPaths(
+              folder.entries.map((e) => e.path),
+              t("stashThisFolder"),
+              folder.key
+            ),
+        }
+      );
     } else if (section === "unstaged") {
       items.push(
         {
@@ -496,6 +543,17 @@ export function ChangesView() {
           icon: <Plus size={13} style={{ color: "var(--accent)" }} />,
           accent: true,
           onSelect: () => void handleStageFolder(folder),
+        },
+        {
+          kind: "item",
+          label: `${t("stashThisFolder")} (${folder.entries.length})`,
+          icon: <Archive size={13} class="opacity-75" />,
+          onSelect: () =>
+            void handleStashPaths(
+              folder.entries.map((e) => e.path),
+              t("stashThisFolder"),
+              folder.key
+            ),
         },
         {
           kind: "item",

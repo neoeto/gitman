@@ -46,6 +46,7 @@ import { CloneModal } from "@/components/repo/CloneModal";
 import { RemoteManagerModal } from "@/components/repo/RemoteManagerModal";
 import { BlameModal } from "@/components/diff/BlameModal";
 import { FileHistoryModal } from "@/components/diff/FileHistoryModal";
+import { StashPreviewModal } from "@/components/refs/StashPreviewModal";
 import { CommandPalette } from "@/components/common/CommandPalette";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
 import { SettingsModal } from "@/components/common/SettingsModal";
@@ -374,6 +375,7 @@ export default function App() {
       <InteractiveRebaseModal />
       <BlameModal />
       <FileHistoryModal />
+      <StashPreviewModal />
       <DialogHost />
       <ToastHost />
     </div>

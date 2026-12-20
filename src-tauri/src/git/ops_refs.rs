@@ -5,7 +5,7 @@ use crate::git::parse::{
 };
 use crate::git::runner::{GitRunner, RunOptions};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
@@ -535,6 +535,7 @@ pub async fn save_stash(
     message: Option<&str>,
     include_untracked: bool,
     keep_index: bool,
+    paths: Option<&[String]>,
 ) -> AppResult<()> {
     let mut args = vec!["stash".into(), "push".into()];
     if include_untracked {
@@ -546,6 +547,17 @@ pub async fn save_stash(
     if let Some(msg) = message.filter(|m| !m.trim().is_empty()) {
         args.push("-m".into());
         args.push(msg.into());
+    }
+    if let Some(p_list) = paths {
+        let filtered: Vec<String> = p_list
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !filtered.is_empty() {
+            args.push("--".into());
+            args.extend(filtered);
+        }
     }
     runner.run_args(repo_path, args).await?;
     Ok(())
@@ -598,4 +610,134 @@ pub async fn show_stash_diff(
         )
         .await?;
     Ok(parse_unified_diff(ref_name, &out.stdout_str()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashFileChange {
+    pub status: String,
+    pub path: String,
+    pub orig_path: Option<String>,
+    pub is_untracked: bool,
+}
+
+pub async fn get_stash_files(
+    runner: &GitRunner,
+    repo_path: &Path,
+    ref_name: &str,
+) -> AppResult<Vec<StashFileChange>> {
+    let out = runner
+        .run_args(
+            repo_path,
+            vec![
+                "stash".into(),
+                "show".into(),
+                "--name-status".into(),
+                "--include-untracked".into(),
+                "-z".into(),
+                ref_name.into(),
+            ],
+        )
+        .await?;
+
+    let mut untracked_set: HashSet<String> = HashSet::new();
+    if let Ok(u_out) = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec![
+                "ls-tree".into(),
+                "-r".into(),
+                "--name-only".into(),
+                "-z".into(),
+                format!("{ref_name}^3"),
+            ],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await
+    {
+        if u_out.code == 0 {
+            for item in u_out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+                untracked_set.insert(String::from_utf8_lossy(item).to_string());
+            }
+        }
+    }
+
+    let tokens: Vec<&[u8]> = out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut files = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let code = String::from_utf8_lossy(tokens[i]).trim().to_string();
+        i += 1;
+        if code.starts_with('R') || code.starts_with('C') {
+            let orig = tokens.get(i).map(|b| String::from_utf8_lossy(b).to_string());
+            let path = tokens
+                .get(i + 1)
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .unwrap_or_default();
+            i += 2;
+            let is_untracked = untracked_set.contains(&path);
+            files.push(StashFileChange {
+                status: code.chars().next().unwrap_or('R').to_string(),
+                path,
+                orig_path: orig,
+                is_untracked,
+            });
+        } else if let Some(p) = tokens.get(i) {
+            i += 1;
+            let path = String::from_utf8_lossy(p).to_string();
+            let is_untracked = untracked_set.contains(&path);
+            files.push(StashFileChange {
+                status: code.chars().next().unwrap_or('M').to_string(),
+                path,
+                orig_path: None,
+                is_untracked,
+            });
+        }
+    }
+
+    Ok(files)
+}
+
+pub async fn get_stash_file_diff(
+    runner: &GitRunner,
+    repo_path: &Path,
+    ref_name: &str,
+    file_path: &str,
+    is_untracked: bool,
+    ignore_whitespace: bool,
+    context_lines: u32,
+) -> AppResult<ParsedDiff> {
+    let mut args = if is_untracked {
+        vec![
+            "show".into(),
+            "--format=".into(),
+            format!("-U{context_lines}"),
+        ]
+    } else {
+        vec!["diff".into(), format!("-U{context_lines}")]
+    };
+
+    if ignore_whitespace {
+        args.push("-w".into());
+    }
+
+    if is_untracked {
+        args.push(format!("{ref_name}^3"));
+    } else {
+        args.push(format!("{ref_name}^1"));
+        args.push(ref_name.to_string());
+    }
+
+    args.push("--".into());
+    args.push(file_path.to_string());
+
+    let out = runner.run_args(repo_path, args).await?;
+    Ok(parse_unified_diff(file_path, &out.stdout_str()))
 }

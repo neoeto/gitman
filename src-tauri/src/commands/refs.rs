@@ -1,6 +1,6 @@
 use crate::error::AppResult;
 use crate::git::gix_reader::inspect_repo_dirs;
-use crate::git::ops_refs::{self, RemoteInfo};
+use crate::git::ops_refs::{self, RemoteInfo, StashFileChange};
 use crate::git::parse::{ParsedDiff, RefItem, StashItem};
 use crate::state::AppState;
 use std::path::Path;
@@ -312,6 +312,7 @@ pub async fn save_stash(
     message: Option<String>,
     include_untracked: bool,
     keep_index: bool,
+    paths: Option<Vec<String>>,
 ) -> AppResult<()> {
     let runner = state.runner()?;
     let lock = state.locks.worktree_lock(Path::new(&repo_path));
@@ -322,6 +323,7 @@ pub async fn save_stash(
         message.as_deref(),
         include_untracked,
         keep_index,
+        paths.as_deref(),
     )
     .await
 }
@@ -373,4 +375,37 @@ pub async fn show_stash_diff(
 ) -> AppResult<ParsedDiff> {
     let runner = state.runner()?;
     ops_refs::show_stash_diff(&runner, Path::new(&repo_path), &ref_name).await
+}
+
+#[tauri::command]
+pub async fn get_stash_files(
+    state: State<'_, AppState>,
+    repo_path: String,
+    ref_name: String,
+) -> AppResult<Vec<StashFileChange>> {
+    let runner = state.runner()?;
+    ops_refs::get_stash_files(&runner, Path::new(&repo_path), &ref_name).await
+}
+
+#[tauri::command]
+pub async fn get_stash_file_diff(
+    state: State<'_, AppState>,
+    repo_path: String,
+    ref_name: String,
+    file_path: String,
+    is_untracked: bool,
+    ignore_whitespace: bool,
+    context_lines: u32,
+) -> AppResult<ParsedDiff> {
+    let runner = state.runner()?;
+    ops_refs::get_stash_file_diff(
+        &runner,
+        Path::new(&repo_path),
+        &ref_name,
+        &file_path,
+        is_untracked,
+        ignore_whitespace,
+        context_lines,
+    )
+    .await
 }

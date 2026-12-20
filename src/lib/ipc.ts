@@ -25,6 +25,7 @@ import type {
   RepoStatus,
   RewordCommitResult,
   SquashCommitsResult,
+  StashFileChange,
   StashItem,
   TabEntry,
   WorkspaceConfig,
@@ -302,13 +303,15 @@ export const ipc = {
     repoPath: string,
     message: string | null,
     includeUntracked: boolean,
-    keepIndex: boolean
+    keepIndex: boolean,
+    paths?: string[] | null
   ) =>
     invoke<void>("save_stash", {
       repoPath,
       message,
       includeUntracked,
       keepIndex,
+      paths: paths ?? null,
     }),
   applyStash: (repoPath: string, refName: string, pop: boolean) =>
     invoke<void>("apply_stash", { repoPath, refName, pop }),
@@ -318,6 +321,24 @@ export const ipc = {
     invoke<void>("stash_to_branch", { repoPath, branchName, refName }),
   showStashDiff: (repoPath: string, refName: string) =>
     invoke<ParsedDiff>("show_stash_diff", { repoPath, refName }),
+  getStashFiles: (repoPath: string, refName: string) =>
+    invoke<StashFileChange[]>("get_stash_files", { repoPath, refName }),
+  getStashFileDiff: (
+    repoPath: string,
+    refName: string,
+    filePath: string,
+    isUntracked: boolean,
+    ignoreWhitespace: boolean,
+    contextLines = 3
+  ) =>
+    invoke<ParsedDiff>("get_stash_file_diff", {
+      repoPath,
+      refName,
+      filePath,
+      isUntracked,
+      ignoreWhitespace,
+      contextLines,
+    }),
 
   // Worktrees
   listWorktrees: (repoPath: string) =>
