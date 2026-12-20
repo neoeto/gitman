@@ -24,6 +24,7 @@ import {
   t,
   worktrees,
 } from "@/stores/appStore";
+import { confirmDialog, promptDialog } from "@/stores/dialogStore";
 
 export function WorktreeView() {
   const handlePrune = async () => {
@@ -58,7 +59,16 @@ export function WorktreeView() {
         await ipc.unlockWorktree(p, wt.path);
         notify("success", "Worktree unlocked");
       } else {
-        const reason = prompt("Lock reason (optional):") ?? "";
+        const reason = await promptDialog({
+          title: t("lockWorktreeTitle"),
+          description: t("lockWorktreeDesc"),
+          detail: wt.path,
+          label: t("lockWorktreeReasonLabel"),
+          placeholder: t("lockWorktreeReasonPlaceholder"),
+          allowEmpty: true,
+          confirmLabel: t("lock"),
+        });
+        if (reason === null) return;
         await ipc.lockWorktree(p, wt.path, reason || null);
         notify("success", "Worktree locked");
       }
@@ -87,7 +97,15 @@ export function WorktreeView() {
     const p = activeRepoPath();
     if (!p) return;
     const force = wt.dirtyCount > 0 || !wt.exists;
-    if (!confirm(`Remove worktree '${wt.path}'${force ? " (FORCE)" : ""}?`)) return;
+    const ok = await confirmDialog({
+      title: t("removeWorktreeTitle"),
+      description: t("removeWorktreeDesc"),
+      detail: wt.path,
+      warning: force ? t("removeWorktreeForceWarning") : undefined,
+      confirmLabel: force ? t("removeWorktreeForceConfirm") : t("remove"),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await ipc.removeWorktree(p, wt.path, force);
       notify("success", "Worktree removed");

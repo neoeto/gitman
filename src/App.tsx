@@ -48,6 +48,7 @@ import { BlameModal } from "@/components/diff/BlameModal";
 import { CommandPalette } from "@/components/common/CommandPalette";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
 import { SettingsModal } from "@/components/common/SettingsModal";
+import { DialogHost } from "@/components/common/DialogModal";
 import { ToastHost } from "@/components/common/Toast";
 import {
   clampNumber,
@@ -371,6 +372,7 @@ export default function App() {
       <AddWorktreeModal />
       <InteractiveRebaseModal />
       <BlameModal />
+      <DialogHost />
       <ToastHost />
     </div>
   );

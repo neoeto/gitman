@@ -53,6 +53,7 @@ import {
 } from "@/components/history/CommitContextMenu";
 import { EditCommitMessageModal } from "@/components/history/EditCommitMessageModal";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
+import { promptDialog, resetDialog } from "@/stores/dialogStore";
 import {
   clampNumber,
   LAYOUT_LIMITS,
@@ -544,13 +545,24 @@ export function HistoryView() {
     setContextMenu({ row, x: e.clientX, y: e.clientY });
   };
 
-  const handleCreateBranchAt = async (oid: string) => {
+  const handleCreateBranchAt = async (oid: string, summary?: string) => {
     const p = activeRepoPath();
     if (!p) return;
-    const name = prompt("New branch name:");
+    const name = await promptDialog({
+      title: t("newBranchDialogTitle"),
+      detail: summary ? `${oid.slice(0, 7)} · ${summary}` : oid.slice(0, 10),
+      label: t("newBranchNameLabel"),
+      placeholder: t("newBranchNamePlaceholder"),
+      confirmLabel: t("createBranch"),
+    });
     if (!name?.trim()) return;
-    await ipc.createBranch(p, name.trim(), oid, true).catch(handleError);
-    await refreshAllActiveRepo();
+    try {
+      await ipc.createBranch(p, name.trim(), oid, true);
+      notify("success", `${t("createBranch")}: ${name.trim()}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
   };
 
   const handleCherryPickCommit = async (oid: string) => {
@@ -577,15 +589,22 @@ export function HistoryView() {
     }
   };
 
-  const handleResetToCommit = async (oid: string) => {
+  const handleResetToCommit = async (oid: string, summary?: string) => {
     const p = activeRepoPath();
     if (!p) return;
-    const mode = prompt("Reset mode: soft / mixed / hard", "mixed");
-    if (mode !== "soft" && mode !== "mixed" && mode !== "hard") return;
-    if (mode === "hard" && !confirm("HARD reset discards uncommitted changes. Continue?")) return;
-    await ipc.resetTo(p, oid, mode).catch(handleError);
-    notify("success", `Reset (${mode}) to ${oid.slice(0, 7)}`);
-    await refreshAllActiveRepo();
+    const mode = await resetDialog({
+      targetLabel: oid.slice(0, 7),
+      targetSummary: summary,
+      defaultMode: "mixed",
+    });
+    if (!mode) return;
+    try {
+      await ipc.resetTo(p, oid, mode);
+      notify("success", `Reset (${mode}) to ${oid.slice(0, 7)}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
   };
 
   const handleCopyCommitMessage = async (row: GraphRow) => {
@@ -983,7 +1002,7 @@ export function HistoryView() {
                       </button>
                       <button
                         class="glass-btn !py-0.5 !px-2 text-[10.5px]"
-                        onClick={() => void handleCreateBranchAt(det().oid)}
+                        onClick={() => void handleCreateBranchAt(det().oid, det().summary)}
                       >
                         <GitBranch size={10} />
                         <span>Branch</span>
@@ -1011,7 +1030,7 @@ export function HistoryView() {
                       </button>
                       <button
                         class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[10.5px]"
-                        onClick={() => void handleResetToCommit(det().oid)}
+                        onClick={() => void handleResetToCommit(det().oid, det().summary)}
                       >
                         <RotateCcw size={10} />
                         <span>Reset</span>
@@ -1131,11 +1150,11 @@ export function HistoryView() {
           const base = compareBaseInput().trim();
           if (base) void runComparison(base, row.oid);
         }}
-        onCreateBranch={(row) => void handleCreateBranchAt(row.oid)}
+        onCreateBranch={(row) => void handleCreateBranchAt(row.oid, row.summary)}
         onCherryPick={(row) => void handleCherryPickCommit(row.oid)}
         onRevert={(row) => void handleRevertCommit(row.oid)}
         onInteractiveRebase={(row) => setRebaseModalOnto(row.oid)}
-        onReset={(row) => void handleResetToCommit(row.oid)}
+        onReset={(row) => void handleResetToCommit(row.oid, row.summary)}
       />
 
       <EditCommitMessageModal

@@ -13,6 +13,7 @@ import {
   refreshAllActiveRepo,
   t,
 } from "@/stores/appStore";
+import { promptDialog, resetDialog } from "@/stores/dialogStore";
 
 export function ReflogView() {
   createEffect(() => {
@@ -61,11 +62,23 @@ export function ReflogView() {
                   onClick={async () => {
                     const p = activeRepoPath();
                     if (!p) return;
-                    const name = prompt("Branch name to recover into:", `recover-${entry.shortOid}`);
+                    const name = await promptDialog({
+                      title: t("recoverBranchDialogTitle"),
+                      description: t("recoverBranchDialogDesc"),
+                      detail: `${entry.selector} (${entry.shortOid}) · ${entry.message}`,
+                      label: t("newBranchNameLabel"),
+                      placeholder: t("newBranchNamePlaceholder"),
+                      defaultValue: `recover-${entry.shortOid}`,
+                      confirmLabel: t("createBranch"),
+                    });
                     if (!name?.trim()) return;
-                    await ipc.createBranch(p, name.trim(), entry.oid, true).catch(handleError);
-                    notify("success", `Recovered into ${name.trim()}`);
-                    await refreshAllActiveRepo();
+                    try {
+                      await ipc.createBranch(p, name.trim(), entry.oid, true);
+                      notify("success", `Recovered into ${name.trim()}`);
+                      await refreshAllActiveRepo();
+                    } catch (err) {
+                      handleError(err);
+                    }
                   }}
                 >
                   <GitBranch size={10} />
@@ -76,10 +89,19 @@ export function ReflogView() {
                   onClick={async () => {
                     const p = activeRepoPath();
                     if (!p) return;
-                    if (!confirm(`Reset HEAD (--hard) to ${entry.shortOid}?`)) return;
-                    await ipc.resetTo(p, entry.oid, "hard").catch(handleError);
-                    notify("success", `Reset to ${entry.shortOid}`);
-                    await refreshAllActiveRepo();
+                    const mode = await resetDialog({
+                      targetLabel: `${entry.selector} · ${entry.shortOid}`,
+                      targetSummary: entry.message,
+                      defaultMode: "hard",
+                    });
+                    if (!mode) return;
+                    try {
+                      await ipc.resetTo(p, entry.oid, mode);
+                      notify("success", `Reset (${mode}) to ${entry.shortOid}`);
+                      await refreshAllActiveRepo();
+                    } catch (err) {
+                      handleError(err);
+                    }
                   }}
                 >
                   <RotateCcw size={10} />

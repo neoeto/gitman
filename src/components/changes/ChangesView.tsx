@@ -16,6 +16,7 @@ import {
 } from "@/stores/appStore";
 import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
+import { confirmDialog } from "@/stores/dialogStore";
 import {
   clampNumber,
   LAYOUT_LIMITS,
@@ -214,7 +215,15 @@ export function ChangesView() {
               e.stopPropagation();
               const rp = activeRepoPath();
               if (!rp) return;
-              if (!confirm(`Discard changes in ${p.entry.path}?`)) return;
+              const ok = await confirmDialog({
+                title: t("discardFileTitle"),
+                description: p.entry.untracked ? t("discardUntrackedDesc") : t("discardFileDesc"),
+                detail: p.entry.path,
+                warning: t("discardFileWarning"),
+                confirmLabel: t("discardConfirm"),
+                danger: true,
+              });
+              if (!ok) return;
               await ipc
                 .discardFiles(
                   rp,
