@@ -17,6 +17,7 @@
     color: var(--text-primary);
     background: transparent;
     -webkit-font-smoothing: antialiased;
+    -webkit-user-select: none;
     user-select: none;
   }
 
@@ -40,6 +41,7 @@
   pre,
   code,
   .select-text {
+    -webkit-user-select: text;
     user-select: text;
   }
 }

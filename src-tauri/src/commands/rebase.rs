@@ -1,5 +1,5 @@
 use crate::error::AppResult;
-use crate::git::ops_rebase::{self, RebaseStep};
+use crate::git::ops_rebase::{self, EditCommitMessageInfo, RebaseStep, RewordCommitResult};
 use crate::git::parse::ReflogEntry;
 use crate::state::AppState;
 use std::path::Path;
@@ -89,4 +89,27 @@ pub async fn get_reflog(
 ) -> AppResult<Vec<ReflogEntry>> {
     let runner = state.runner()?;
     ops_rebase::get_reflog(&runner, Path::new(&repo_path), target_ref.as_deref(), limit).await
+}
+
+#[tauri::command]
+pub async fn inspect_edit_commit_message(
+    state: State<'_, AppState>,
+    repo_path: String,
+    oid: String,
+) -> AppResult<EditCommitMessageInfo> {
+    let runner = state.runner()?;
+    ops_rebase::inspect_edit_commit_message(&runner, Path::new(&repo_path), &oid).await
+}
+
+#[tauri::command]
+pub async fn reword_commit(
+    state: State<'_, AppState>,
+    repo_path: String,
+    oid: String,
+    message: String,
+) -> AppResult<RewordCommitResult> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::reword_commit(&runner, Path::new(&repo_path), &oid, &message).await
 }

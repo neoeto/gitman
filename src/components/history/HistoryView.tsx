@@ -19,6 +19,7 @@ import type {
   CompareMode,
   GraphRow,
   ParsedDiff,
+  RewordCommitResult,
 } from "@/lib/types";
 import {
   activeRepoPath,
@@ -46,6 +47,11 @@ import {
 import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
 import { CommitCompareBar } from "@/components/history/CommitCompareBar";
 import { CommitComparePanel } from "@/components/history/CommitComparePanel";
+import {
+  CommitContextMenu,
+  type CommitContextMenuState,
+} from "@/components/history/CommitContextMenu";
+import { EditCommitMessageModal } from "@/components/history/EditCommitMessageModal";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
 import {
   clampNumber,
@@ -156,6 +162,10 @@ export function HistoryView() {
   const [compareLoading, setCompareLoading] = createSignal(false);
   const [compareSelectedFile, setCompareSelectedFile] = createSignal<CompareFileChange | null>(null);
   const [compareFileDiff, setCompareFileDiff] = createSignal<ParsedDiff | null>(null);
+
+  // Right-click context menu & edit commit message modal state
+  const [contextMenu, setContextMenu] = createSignal<CommitContextMenuState | null>(null);
+  const [editCommitOid, setEditCommitOid] = createSignal<string | null>(null);
 
   let singleCommitSeq = 0;
   let singleDiffSeq = 0;
@@ -271,6 +281,8 @@ export function HistoryView() {
         setCompareSelectedFile(null);
         setCompareFileDiff(null);
         setCompareRequest(null);
+        setContextMenu(null);
+        setEditCommitOid(null);
       },
       { defer: true }
     )
@@ -525,6 +537,78 @@ export function HistoryView() {
     void selectCommit(row.oid);
   };
 
+  const handleRowContextMenu = (row: GraphRow, e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    window.getSelection()?.removeAllRanges();
+    setContextMenu({ row, x: e.clientX, y: e.clientY });
+  };
+
+  const handleCreateBranchAt = async (oid: string) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const name = prompt("New branch name:");
+    if (!name?.trim()) return;
+    await ipc.createBranch(p, name.trim(), oid, true).catch(handleError);
+    await refreshAllActiveRepo();
+  };
+
+  const handleCherryPickCommit = async (oid: string) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    try {
+      const msg = await ipc.cherryPick(p, [oid], false, true);
+      notify("info", msg || "Cherry-pick done");
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleRevertCommit = async (oid: string) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    try {
+      const msg = await ipc.revertCommit(p, oid, false);
+      notify("info", msg || "Reverted");
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleResetToCommit = async (oid: string) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const mode = prompt("Reset mode: soft / mixed / hard", "mixed");
+    if (mode !== "soft" && mode !== "mixed" && mode !== "hard") return;
+    if (mode === "hard" && !confirm("HARD reset discards uncommitted changes. Continue?")) return;
+    await ipc.resetTo(p, oid, mode).catch(handleError);
+    notify("success", `Reset (${mode}) to ${oid.slice(0, 7)}`);
+    await refreshAllActiveRepo();
+  };
+
+  const handleCopyCommitMessage = async (row: GraphRow) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    try {
+      const info = await ipc.getCommitInfo(p, row.oid);
+      const full = info.body ? `${info.summary}\n\n${info.body}` : info.summary;
+      await navigator.clipboard.writeText(full);
+      notify("info", `Copied message (${row.shortOid})`);
+    } catch {
+      await navigator.clipboard.writeText(row.summary);
+      notify("info", `Copied message (${row.shortOid})`);
+    }
+  };
+
+  const handleCommitReworded = async (result: RewordCommitResult) => {
+    await refreshAllActiveRepo();
+    if (result.rewrittenCount > 0 && !isCompareActive()) {
+      await selectCommit(result.newOid);
+    }
+  };
+
   const isRowCompareBase = (oid: string) => {
     const comp = comparison();
     if (comp) return comp.base.oid === oid;
@@ -674,7 +758,13 @@ export function HistoryView() {
       <div ref={splitAreaRef} class="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Top: Virtualized Canvas Commit Graph */}
       <div class="glass-content flex flex-1 min-h-[140px] flex-col overflow-hidden rounded-xl">
-        <div ref={scrollRef} class="flex-1 overflow-auto">
+        <div
+          ref={scrollRef}
+          class="flex-1 overflow-auto"
+          onScroll={() => {
+            if (contextMenu()) setContextMenu(null);
+          }}
+        >
           <div
             style={{
               height: `${rowVirtualizer.getTotalSize()}px`,
@@ -692,9 +782,10 @@ export function HistoryView() {
                       const isTarget = () => isRowCompareTarget(r().oid);
                       const isSingleSelected = () =>
                         !isCompareActive() && selectedOid() === r().oid;
+                      const isContextTarget = () => contextMenu()?.row.oid === r().oid;
                       return (
                         <div
-                          class="flex items-center gap-2 px-2 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                          class="flex items-center gap-2 px-2 text-[12px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
                           style={{
                             position: "absolute",
                             top: 0,
@@ -702,13 +793,26 @@ export function HistoryView() {
                             width: "100%",
                             height: `${ROW_H}px`,
                             transform: `translateY(${vItem.start}px)`,
+                            "-webkit-user-select": "none",
+                            "user-select": "none",
                             background: isBase()
                               ? "var(--purple-soft)"
                               : isTarget() || isSingleSelected()
                               ? "var(--accent-soft)"
+                              : isContextTarget()
+                              ? "var(--glass-pill-hover)"
+                              : undefined,
+                            "box-shadow": isContextTarget()
+                              ? "inset 0 0 0 1px var(--accent)"
                               : undefined,
                           }}
+                          onMouseDown={(e) => {
+                            if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+                              e.preventDefault();
+                            }
+                          }}
                           onClick={(e) => handleRowClick(r(), e)}
+                          onContextMenu={(e) => handleRowContextMenu(r(), e)}
                         >
                           <GraphCellCanvas row={r()} />
                           <div class="flex min-w-0 flex-1 items-center gap-1.5">
@@ -879,48 +983,21 @@ export function HistoryView() {
                       </button>
                       <button
                         class="glass-btn !py-0.5 !px-2 text-[10.5px]"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          const name = prompt("New branch name:");
-                          if (!name?.trim()) return;
-                          await ipc.createBranch(p, name.trim(), det().oid, true).catch(handleError);
-                          await refreshAllActiveRepo();
-                        }}
+                        onClick={() => void handleCreateBranchAt(det().oid)}
                       >
                         <GitBranch size={10} />
                         <span>Branch</span>
                       </button>
                       <button
                         class="glass-btn !py-0.5 !px-2 text-[10.5px]"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          try {
-                            const msg = await ipc.cherryPick(p, [det().oid], false, true);
-                            notify("info", msg || "Cherry-pick done");
-                            await refreshAllActiveRepo();
-                          } catch (err) {
-                            handleError(err);
-                          }
-                        }}
+                        onClick={() => void handleCherryPickCommit(det().oid)}
                       >
                         <GitCommitHorizontal size={10} />
                         <span>{t("cherryPick")}</span>
                       </button>
                       <button
                         class="glass-btn !py-0.5 !px-2 text-[10.5px]"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          try {
-                            const msg = await ipc.revertCommit(p, det().oid, false);
-                            notify("info", msg || "Reverted");
-                            await refreshAllActiveRepo();
-                          } catch (err) {
-                            handleError(err);
-                          }
-                        }}
+                        onClick={() => void handleRevertCommit(det().oid)}
                       >
                         <Undo2 size={10} />
                         <span>{t("revert")}</span>
@@ -934,16 +1011,7 @@ export function HistoryView() {
                       </button>
                       <button
                         class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[10.5px]"
-                        onClick={async () => {
-                          const p = activeRepoPath();
-                          if (!p) return;
-                          const mode = prompt("Reset mode: soft / mixed / hard", "mixed");
-                          if (mode !== "soft" && mode !== "mixed" && mode !== "hard") return;
-                          if (mode === "hard" && !confirm("HARD reset discards uncommitted changes. Continue?")) return;
-                          await ipc.resetTo(p, det().oid, mode).catch(handleError);
-                          notify("success", `Reset (${mode}) to ${det().oid.slice(0, 7)}`);
-                          await refreshAllActiveRepo();
-                        }}
+                        onClick={() => void handleResetToCommit(det().oid)}
                       >
                         <RotateCcw size={10} />
                         <span>Reset</span>
@@ -1046,6 +1114,35 @@ export function HistoryView() {
         />
       </Show>
       </div>
+
+      <CommitContextMenu
+        menu={contextMenu()}
+        hasCompareBase={compareBarOpen() && compareBaseInput().trim().length > 0}
+        compareBaseOid={compareBaseInput().trim() || null}
+        onClose={() => setContextMenu(null)}
+        onEditMessage={(row) => setEditCommitOid(row.oid)}
+        onCopyHash={(row) => {
+          void navigator.clipboard.writeText(row.oid);
+          notify("info", `Copied ${row.shortOid}`);
+        }}
+        onCopyMessage={(row) => void handleCopyCommitMessage(row)}
+        onCompareStart={(row) => startCompareFromCommit(row.oid)}
+        onCompareWithBase={(row) => {
+          const base = compareBaseInput().trim();
+          if (base) void runComparison(base, row.oid);
+        }}
+        onCreateBranch={(row) => void handleCreateBranchAt(row.oid)}
+        onCherryPick={(row) => void handleCherryPickCommit(row.oid)}
+        onRevert={(row) => void handleRevertCommit(row.oid)}
+        onInteractiveRebase={(row) => setRebaseModalOnto(row.oid)}
+        onReset={(row) => void handleResetToCommit(row.oid)}
+      />
+
+      <EditCommitMessageModal
+        oid={editCommitOid()}
+        onClose={() => setEditCommitOid(null)}
+        onReworded={handleCommitReworded}
+      />
     </div>
   );
 }

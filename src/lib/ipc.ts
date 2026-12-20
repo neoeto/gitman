@@ -5,6 +5,7 @@ import type {
   CommitDetail,
   CompareMode,
   ConflictContent,
+  EditCommitMessageInfo,
   GitEnvInfo,
   GraphRow,
   HistoryPage,
@@ -20,6 +21,7 @@ import type {
   RepoEntry,
   RepoGroup,
   RepoStatus,
+  RewordCommitResult,
   StashItem,
   TabEntry,
   WorkspaceConfig,
@@ -377,4 +379,8 @@ export const ipc = {
     invoke<void>("reset_to", { repoPath, target, mode }),
   getReflog: (repoPath: string, targetRef: string | null, limit = 200) =>
     invoke<ReflogEntry[]>("get_reflog", { repoPath, targetRef, limit }),
+  inspectEditCommitMessage: (repoPath: string, oid: string) =>
+    invoke<EditCommitMessageInfo>("inspect_edit_commit_message", { repoPath, oid }),
+  rewordCommit: (repoPath: string, oid: string, message: string) =>
+    invoke<RewordCommitResult>("reword_commit", { repoPath, oid, message }),
 };

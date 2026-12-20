@@ -304,6 +304,28 @@ export interface RebaseStep {
   newMessage?: string | null;
 }
 
+export interface EditCommitMessageInfo {
+  oid: string;
+  shortOid: string;
+  summary: string;
+  body: string;
+  fullMessage: string;
+  authorName: string;
+  authorTime: number;
+  isHead: boolean;
+  canEdit: boolean;
+  reason: string | null;
+  descendantCount: number;
+  pushedRemotes: string[];
+}
+
+export interface RewordCommitResult {
+  oldOid: string;
+  newOid: string;
+  newHeadOid: string;
+  rewrittenCount: number;
+}
+
 export interface AppErrorPayload {
   kind: string;
   message: string;

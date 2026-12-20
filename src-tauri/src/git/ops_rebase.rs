@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::git::ops_conflict::detect_operation_state;
 use crate::git::parse::{parse_reflog_z, ReflogEntry};
 use crate::git::runner::{GitRunner, RunOptions};
 use serde::{Deserialize, Serialize};
@@ -322,6 +323,424 @@ pub async fn get_reflog(
     Ok(parse_reflog_z(&out.stdout))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditCommitMessageInfo {
+    pub oid: String,
+    pub short_oid: String,
+    pub summary: String,
+    pub body: String,
+    pub full_message: String,
+    pub author_name: String,
+    pub author_time: i64,
+    pub is_head: bool,
+    pub can_edit: bool,
+    pub reason: Option<String>,
+    pub descendant_count: usize,
+    pub pushed_remotes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewordCommitResult {
+    pub old_oid: String,
+    pub new_oid: String,
+    pub new_head_oid: String,
+    pub rewritten_count: usize,
+}
+
+fn validate_commit_oid(oid: &str) -> AppResult<&str> {
+    let trimmed = oid.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("Commit hash cannot be empty.".into()));
+    }
+    if trimmed.starts_with('-')
+        || trimmed.contains("..")
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(AppError::InvalidInput(format!(
+            "Invalid commit reference: '{trimmed}'"
+        )));
+    }
+    Ok(trimmed)
+}
+
+pub fn split_commit_message(raw: &str) -> (String, String) {
+    let normalized = raw.replace("\r\n", "\n");
+    let trimmed = normalized.trim_end_matches('\n');
+    match trimmed.split_once('\n') {
+        Some((first, rest)) => {
+            let body = rest.trim_start_matches('\n').trim_end_matches('\n').to_string();
+            (first.to_string(), body)
+        }
+        None => (trimmed.to_string(), String::new()),
+    }
+}
+
+fn normalize_commit_message(message: &str) -> AppResult<String> {
+    let normalized = message.replace("\r\n", "\n");
+    let trimmed = normalized.trim_end_matches('\n');
+    if trimmed.trim().is_empty() {
+        return Err(AppError::InvalidInput(
+            "Commit message cannot be empty.".into(),
+        ));
+    }
+    Ok(format!("{trimmed}\n"))
+}
+
+async fn is_ancestor(runner: &GitRunner, repo_path: &Path, ancestor: &str, descendant: &str) -> AppResult<bool> {
+    let out = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec![
+                "merge-base".into(),
+                "--is-ancestor".into(),
+                ancestor.into(),
+                descendant.into(),
+            ],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await?;
+    Ok(out.code == 0)
+}
+
+pub async fn inspect_edit_commit_message(
+    runner: &GitRunner,
+    repo_path: &Path,
+    oid: &str,
+) -> AppResult<EditCommitMessageInfo> {
+    let valid_oid = validate_commit_oid(oid)?;
+    let target_spec = format!("{valid_oid}^{{commit}}");
+
+    let meta_out = runner
+        .run_args(
+            repo_path,
+            vec![
+                "log".into(),
+                "-1".into(),
+                "-z".into(),
+                "--format=%H%x1f%h%x1f%an%x1f%at%x1f%B".into(),
+                target_spec,
+            ],
+        )
+        .await?;
+    let raw = meta_out.stdout_str();
+    let rec = raw.trim_end_matches('\0');
+    let fields: Vec<&str> = rec.splitn(5, '\x1f').collect();
+    if fields.len() < 5 {
+        return Err(AppError::Repo(format!("Cannot inspect commit '{valid_oid}'")));
+    }
+
+    let resolved_oid = fields[0].to_string();
+    let short_oid = fields[1].to_string();
+    let author_name = fields[2].to_string();
+    let author_time = fields[3].parse::<i64>().unwrap_or(0);
+    let full_message = fields[4].replace("\r\n", "\n").trim_end_matches('\n').to_string();
+    let (summary, body) = split_commit_message(&full_message);
+
+    let op = detect_operation_state(repo_path);
+    let head_res = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec!["rev-parse".into(), "--verify".into(), "HEAD".into()],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await?;
+
+    let head_oid = if head_res.code == 0 {
+        Some(head_res.stdout_str().trim().to_string())
+    } else {
+        None
+    };
+
+    let is_head = head_oid.as_deref() == Some(resolved_oid.as_str());
+    let mut can_edit = false;
+    let mut reason: Option<String> = None;
+    let mut descendant_count = 0usize;
+
+    if op.kind != "none" {
+        reason = Some("operation_in_progress".into());
+    } else if let Some(ref h) = head_oid {
+        if is_head {
+            can_edit = true;
+        } else if is_ancestor(runner, repo_path, &resolved_oid, h).await? {
+            can_edit = true;
+            let count_out = runner
+                .run_args(
+                    repo_path,
+                    vec![
+                        "rev-list".into(),
+                        "--ancestry-path".into(),
+                        "--count".into(),
+                        format!("{resolved_oid}..{h}"),
+                    ],
+                )
+                .await?;
+            descendant_count = count_out.stdout_str().trim().parse().unwrap_or(0);
+        } else {
+            reason = Some("not_ancestor_of_head".into());
+        }
+    } else {
+        reason = Some("not_ancestor_of_head".into());
+    }
+
+    // Check if any remote-tracking branch already contains this commit
+    let mut pushed_remotes = Vec::new();
+    if let Ok(rem_out) = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec![
+                "branch".into(),
+                "-r".into(),
+                "--contains".into(),
+                resolved_oid.clone(),
+                "--format=%(refname:short)".into(),
+            ],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await
+    {
+        if rem_out.code == 0 {
+            for line in rem_out.stdout_str().lines() {
+                let name = line.trim();
+                if !name.is_empty()
+                    && !name.ends_with("/HEAD")
+                    && !pushed_remotes.iter().any(|x| x == name)
+                {
+                    pushed_remotes.push(name.to_string());
+                    if pushed_remotes.len() >= 5 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(EditCommitMessageInfo {
+        oid: resolved_oid,
+        short_oid,
+        summary,
+        body,
+        full_message,
+        author_name,
+        author_time,
+        is_head,
+        can_edit,
+        reason,
+        descendant_count,
+        pushed_remotes,
+    })
+}
+
+pub async fn reword_commit(
+    runner: &GitRunner,
+    repo_path: &Path,
+    oid: &str,
+    message: &str,
+) -> AppResult<RewordCommitResult> {
+    let valid_oid = validate_commit_oid(oid)?;
+    let normalized_msg = normalize_commit_message(message)?;
+
+    let op = detect_operation_state(repo_path);
+    if op.kind != "none" {
+        return Err(AppError::Conflict(format!(
+            "Cannot edit commit message while {} is in progress.",
+            op.kind
+        )));
+    }
+
+    let target_oid = runner
+        .run_args(
+            repo_path,
+            vec!["rev-parse".into(), "--verify".into(), format!("{valid_oid}^{{commit}}")],
+        )
+        .await?
+        .stdout_str()
+        .trim()
+        .to_string();
+
+    let head_oid = runner
+        .run_args(
+            repo_path,
+            vec!["rev-parse".into(), "--verify".into(), "HEAD".into()],
+        )
+        .await?
+        .stdout_str()
+        .trim()
+        .to_string();
+
+    if target_oid != head_oid && !is_ancestor(runner, repo_path, &target_oid, &head_oid).await? {
+        return Err(AppError::InvalidInput(
+            "Only commits in the current HEAD history can be edited. Please checkout the target branch first.".into(),
+        ));
+    }
+
+    // Check if commit GPG signing is enabled
+    let gpg_sign = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec!["config".into(), "--bool".into(), "commit.gpgsign".into()],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await
+        .map(|o| o.code == 0 && o.stdout_str().trim() == "true")
+        .unwrap_or(false);
+
+    // Collect target commit followed by all descendants on the ancestry path to HEAD (parents before children)
+    let mut commits_to_rewrite = vec![target_oid.clone()];
+    if target_oid != head_oid {
+        let rev_out = runner
+            .run_args(
+                repo_path,
+                vec![
+                    "rev-list".into(),
+                    "--ancestry-path".into(),
+                    "--topo-order".into(),
+                    "--reverse".into(),
+                    format!("{target_oid}..{head_oid}"),
+                ],
+            )
+            .await?;
+        for line in rev_out.stdout_str().lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                commits_to_rewrite.push(trimmed.to_string());
+            }
+        }
+    }
+
+    let mut oid_map: HashMap<String, String> = HashMap::with_capacity(commits_to_rewrite.len());
+
+    for cur_oid in &commits_to_rewrite {
+        let show_out = runner
+            .run_args(
+                repo_path,
+                vec![
+                    "log".into(),
+                    "-1".into(),
+                    "-z".into(),
+                    "--date=raw".into(),
+                    "--format=%T%x1f%P%x1f%an%x1f%ae%x1f%ad%x1f%B".into(),
+                    cur_oid.clone(),
+                ],
+            )
+            .await?;
+        let raw = show_out.stdout_str();
+        let rec = raw.trim_end_matches('\0');
+        let f: Vec<&str> = rec.splitn(6, '\x1f').collect();
+        if f.len() < 6 {
+            return Err(AppError::Repo(format!(
+                "Failed to read metadata for commit {cur_oid}"
+            )));
+        }
+
+        let tree_oid = f[0];
+        let parents: Vec<&str> = f[1].split_whitespace().collect();
+        let author_name = f[2];
+        let author_email = f[3];
+        let author_date = f[4];
+        let orig_msg = f[5];
+
+        // If target message is identical to original, avoid rewriting history needlessly
+        if cur_oid == &target_oid && orig_msg.replace("\r\n", "\n") == normalized_msg {
+            return Ok(RewordCommitResult {
+                old_oid: target_oid.clone(),
+                new_oid: target_oid,
+                new_head_oid: head_oid,
+                rewritten_count: 0,
+            });
+        }
+
+        let mut args = vec!["commit-tree".into(), tree_oid.to_string()];
+        for p in parents {
+            let mapped = oid_map.get(p).map(String::as_str).unwrap_or(p);
+            args.push("-p".into());
+            args.push(mapped.to_string());
+        }
+        if gpg_sign {
+            args.push("-S".into());
+        }
+
+        let mut env = HashMap::new();
+        env.insert("GIT_AUTHOR_NAME".into(), author_name.to_string());
+        env.insert("GIT_AUTHOR_EMAIL".into(), author_email.to_string());
+        env.insert("GIT_AUTHOR_DATE".into(), author_date.to_string());
+
+        let msg_bytes = if cur_oid == &target_oid {
+            normalized_msg.as_bytes().to_vec()
+        } else {
+            orig_msg.as_bytes().to_vec()
+        };
+
+        let created = runner
+            .run(RunOptions {
+                cwd: Some(repo_path),
+                args,
+                stdin_bytes: Some(msg_bytes),
+                env,
+                non_interactive: true,
+                ..Default::default()
+            })
+            .await?;
+
+        let new_oid = created.stdout_str().trim().to_string();
+        if new_oid.is_empty() {
+            return Err(AppError::Repo(format!(
+                "git commit-tree returned empty hash for {cur_oid}"
+            )));
+        }
+        oid_map.insert(cur_oid.clone(), new_oid);
+    }
+
+    let new_target_oid = oid_map
+        .get(&target_oid)
+        .cloned()
+        .ok_or_else(|| AppError::Repo("Missing rewritten target commit hash".into()))?;
+    let new_head_oid = oid_map
+        .get(&head_oid)
+        .cloned()
+        .ok_or_else(|| AppError::Repo("Missing rewritten HEAD commit hash".into()))?;
+
+    let first_line: String = normalized_msg
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect();
+    let reflog_msg = format!("reword: {first_line}");
+
+    // Atomically update HEAD (dereferences symbolic HEAD to current branch, or updates detached HEAD)
+    runner
+        .run_args(
+            repo_path,
+            vec![
+                "update-ref".into(),
+                "-m".into(),
+                reflog_msg,
+                "HEAD".into(),
+                new_head_oid.clone(),
+                head_oid,
+            ],
+        )
+        .await?;
+
+    Ok(RewordCommitResult {
+        old_oid: target_oid,
+        new_oid: new_target_oid,
+        new_head_oid,
+        rewritten_count: commits_to_rewrite.len(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,5 +774,21 @@ mod tests {
         ];
         let todo = build_rebase_todo(&good).unwrap();
         assert!(todo.starts_with("pick 111 first\nfixup 222 fix typo\n"));
+    }
+
+    #[test]
+    fn splits_commit_message_cleanly() {
+        assert_eq!(
+            split_commit_message("feat: add reword\n"),
+            ("feat: add reword".into(), String::new())
+        );
+        assert_eq!(
+            split_commit_message("feat: add reword\n\nline 1\nline 2\n"),
+            ("feat: add reword".into(), "line 1\nline 2".into())
+        );
+        assert_eq!(
+            split_commit_message("subj\r\n\r\nbody\r\n"),
+            ("subj".into(), "body".into())
+        );
     }
 }

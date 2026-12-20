@@ -886,6 +886,65 @@
   }
 }
 
+/* Floating Liquid Glass Context Menu */
+.glass-context-menu {
+  position: fixed;
+  z-index: 70;
+  animation: contextMenuIn 115ms var(--ease-pop) both;
+  transform-origin: top left;
+  will-change: transform, opacity;
+}
+
+@keyframes contextMenuIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.glass-context-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 5.5px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 90ms ease, color 90ms ease;
+}
+
+.glass-context-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.glass-context-item-danger {
+  color: var(--danger);
+}
+
+.glass-context-item-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.glass-context-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.glass-context-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--divider);
+}
+
 /* Conflict workbench elevation on maximize (static shadow, no per-frame repaint transition) */
 .conflict-workbench.maximized {
   box-shadow: var(--glass-shadow-float);
@@ -1118,7 +1177,8 @@ body.is-resizing-row * {
   .modal-backdrop,
   .modal-card,
   .toast-enter,
-  .banner-enter {
+  .banner-enter,
+  .glass-context-menu {
     animation-duration: 0.01ms !important;
   }
 }

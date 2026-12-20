@@ -3,7 +3,9 @@ use gitman_lib::git::gix_reader::{
     compare_commits, get_compare_file_diff, inspect_repo_dirs, load_history_page, HistoryQuery,
 };
 use gitman_lib::git::ops_conflict::{detect_operation_state, get_conflict_content, resolve_conflict};
-use gitman_lib::git::ops_rebase::{cherry_pick, get_reflog};
+use gitman_lib::git::ops_rebase::{
+    cherry_pick, get_reflog, inspect_edit_commit_message, reword_commit,
+};
 use gitman_lib::git::ops_refs::{
     add_remote, checkout_branch, create_branch, list_refs, list_remotes, merge_branch,
     remove_remote, rename_remote, set_remote_url,
@@ -370,6 +372,183 @@ async fn compare_arbitrary_commits_and_file_diffs() {
     assert!(compare_commits(&runner, &repo, "HEAD", "HEAD", Some("invalid-mode"))
         .await
         .is_err());
+
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn reword_head_ancestor_root_and_merge_commits() {
+    let repo = temp_repo_dir("reword");
+    let runner = init_repo_with_commit(&repo).await;
+
+    let root_oid = runner
+        .run_args(&repo, vec!["rev-parse".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str()
+        .trim()
+        .to_string();
+
+    // Commit 2 on main
+    std::fs::write(repo.join("app.txt"), "line1\nmain-v2\nline3\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "second commit\n\ndetailed body line", false, false, true)
+        .await
+        .unwrap();
+    let c2_oid = runner
+        .run_args(&repo, vec!["rev-parse".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str()
+        .trim()
+        .to_string();
+
+    // Side branch off c2 with an independent commit (NOT ancestor of main yet)
+    create_branch(&runner, &repo, "side", None, true).await.unwrap();
+    std::fs::write(repo.join("side.txt"), "side work\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "side branch commit", false, false, true)
+        .await
+        .unwrap();
+    let side_oid = runner
+        .run_args(&repo, vec!["rev-parse".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str()
+        .trim()
+        .to_string();
+
+    // Back to main, add commit 3
+    checkout_branch(&runner, &repo, "main", false).await.unwrap();
+    std::fs::write(repo.join("main3.txt"), "main3\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "third commit", false, false, true)
+        .await
+        .unwrap();
+
+    // Inspect side commit while on main -> not ancestor of HEAD
+    let side_info = inspect_edit_commit_message(&runner, &repo, &side_oid)
+        .await
+        .unwrap();
+    assert!(!side_info.can_edit);
+    assert_eq!(side_info.reason.as_deref(), Some("not_ancestor_of_head"));
+    assert!(reword_commit(&runner, &repo, &side_oid, "should fail")
+        .await
+        .is_err());
+
+    // Merge side into main cleanly (creates a 2-parent merge commit as HEAD)
+    merge_branch(&runner, &repo, "side", true, false).await.unwrap();
+    let merge_oid = runner
+        .run_args(&repo, vec!["rev-parse".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str()
+        .trim()
+        .to_string();
+
+    // Leave both staged and unstaged changes in working tree to verify they stay intact
+    std::fs::write(repo.join("staged_keep.txt"), "keep staged\n").unwrap();
+    runner
+        .run_args(&repo, vec!["add".into(), "staged_keep.txt".into()])
+        .await
+        .unwrap();
+    std::fs::write(repo.join("app.txt"), "dirty unstaged\n").unwrap();
+
+    // 1. Reword HEAD (the merge commit itself)
+    let head_info = inspect_edit_commit_message(&runner, &repo, &merge_oid)
+        .await
+        .unwrap();
+    assert!(head_info.is_head);
+    assert!(head_info.can_edit);
+    assert_eq!(head_info.descendant_count, 0);
+
+    let res_head = reword_commit(&runner, &repo, &merge_oid, "merge side into main (edited)\n\nmerge note")
+        .await
+        .unwrap();
+    assert_eq!(res_head.rewritten_count, 1);
+    assert_ne!(res_head.new_oid, merge_oid);
+    assert_eq!(res_head.new_oid, res_head.new_head_oid);
+
+    // Verify merge commit still has 2 parents
+    let merge_parents = runner
+        .run_args(&repo, vec!["log".into(), "-1".into(), "--format=%P".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(merge_parents.split_whitespace().count(), 2);
+
+    // 2. Unchanged message is a no-op
+    let noop = reword_commit(
+        &runner,
+        &repo,
+        &res_head.new_oid,
+        "merge side into main (edited)\n\nmerge note",
+    )
+    .await
+    .unwrap();
+    assert_eq!(noop.rewritten_count, 0);
+    assert_eq!(noop.new_oid, res_head.new_oid);
+
+    // 3. Reword an ancestor commit (c2) below a merge commit
+    let c2_info = inspect_edit_commit_message(&runner, &repo, &c2_oid)
+        .await
+        .unwrap();
+    assert!(!c2_info.is_head);
+    assert!(c2_info.can_edit);
+    assert_eq!(c2_info.summary, "second commit");
+    assert_eq!(c2_info.body, "detailed body line");
+    assert_eq!(c2_info.descendant_count, 3); // side, c3, merge
+
+    let res_c2 = reword_commit(&runner, &repo, &c2_oid, "second commit updated\n\nnew body")
+        .await
+        .unwrap();
+    assert_eq!(res_c2.rewritten_count, 4); // c2 + side + c3 + merge
+    let new_c2_msg = runner
+        .run_args(
+            &repo,
+            vec![
+                "log".into(),
+                "-1".into(),
+                "-z".into(),
+                "--format=%B".into(),
+                res_c2.new_oid.clone(),
+            ],
+        )
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(
+        new_c2_msg.trim_end_matches('\0'),
+        "second commit updated\n\nnew body\n"
+    );
+
+    // 4. Reword root commit
+    let res_root = reword_commit(&runner, &repo, &root_oid, "root commit renamed")
+        .await
+        .unwrap();
+    assert!(res_root.rewritten_count >= 5);
+    let root_msg = runner
+        .run_args(&repo, vec!["log".into(), "-1".into(), "--format=%s".into(), res_root.new_oid.clone()])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(root_msg.trim(), "root commit renamed");
+
+    // 5. Verify staged & unstaged working tree files were NOT touched and HEAD is still on main
+    let sym = runner
+        .run_args(&repo, vec!["symbolic-ref".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(sym.trim(), "refs/heads/main");
+
+    let st = get_status(&runner, &repo).await.unwrap();
+    assert!(st.staged.iter().any(|e| e.path == "staged_keep.txt"));
+    assert!(st.unstaged.iter().any(|e| e.path == "app.txt"));
+
+    // 6. Invalid inputs rejected
+    assert!(reword_commit(&runner, &repo, "HEAD", "   \n  ").await.is_err());
+    assert!(reword_commit(&runner, &repo, "-bad", "valid").await.is_err());
 
     let _ = std::fs::remove_dir_all(&repo);
 }
