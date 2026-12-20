@@ -2,9 +2,11 @@ import { createSignal } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
 import { ipc } from "@/lib/ipc";
 import { tr, type I18nKey } from "@/lib/i18n";
+import { promptGitAuth } from "@/stores/authStore";
 import type {
   AppErrorPayload,
   BisectState,
+  GitAuthInput,
   GitEnvInfo,
   GitLogEntry,
   GraphRow,
@@ -605,5 +607,58 @@ export async function runWithProgress(label: string, fn: (jobId: string, pushLin
     handleError(err);
   } finally {
     setBusyTask(null);
+  }
+}
+
+export async function runRemoteWithAuth(
+  label: string,
+  targetHint: string | undefined,
+  fn: (
+    jobId: string,
+    pushLine: (l: string) => void,
+    auth: GitAuthInput | null
+  ) => Promise<void>,
+  initialAuth: GitAuthInput | null = null
+) {
+  let currentAuth: GitAuthInput | null = initialAuth;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const jobId = `job-${Date.now()}-${attempt}`;
+    setBusyTask({ id: jobId, label, lines: [] });
+    try {
+      await fn(
+        jobId,
+        (line) => {
+          setBusyTask((cur) =>
+            cur && cur.id === jobId
+              ? { ...cur, lines: [...cur.lines.slice(-30), line] }
+              : cur
+          );
+        },
+        currentAuth
+      );
+      setBusyTask(null);
+      notify("success", `${label} ✓`);
+      await refreshAllActiveRepo();
+      return;
+    } catch (err) {
+      setBusyTask(null);
+      const parsed = parseErr(err);
+      if (parsed.auth_kind && attempt < 2) {
+        const nextAuth = await promptGitAuth({
+          target: targetHint,
+          authKind: parsed.auth_kind,
+          errorMessage: parsed.message,
+          initialAuth: currentAuth,
+        });
+        if (!nextAuth) {
+          return;
+        }
+        currentAuth = nextAuth;
+        continue;
+      }
+      handleError(err);
+      return;
+    }
   }
 }

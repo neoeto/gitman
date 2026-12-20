@@ -1,5 +1,8 @@
 use crate::config::store::{now_unix_secs, Preferences, RepoEntry, RepoGroup, TabEntry, WorkspaceConfig};
 use crate::error::{AppError, AppResult};
+use crate::git::auth::{
+    approve_https_credentials, persist_repo_ssh_command, AuthEnvGuard, GitAuthInput,
+};
 use crate::git::env::GitEnvInfo;
 use crate::git::gix_reader::inspect_repo_dirs;
 use crate::git::runner::RunOptions;
@@ -227,6 +230,7 @@ pub async fn clone_repository(
     branch: Option<String>,
     depth: Option<u32>,
     recurse_submodules: Option<bool>,
+    auth: Option<GitAuthInput>,
     on_progress: Channel<String>,
 ) -> AppResult<String> {
     let runner = state.runner()?;
@@ -255,6 +259,7 @@ pub async fn clone_repository(
         depth,
         recurse_submodules.unwrap_or(false),
     )?;
+    let auth_guard = AuthEnvGuard::prepare(auth.as_ref())?;
 
     let token = CancellationToken::new();
     state.active_jobs.insert(job_id.clone(), token.clone());
@@ -264,6 +269,7 @@ pub async fn clone_repository(
             RunOptions {
                 cwd: None,
                 args,
+                env: auth_guard.env.clone(),
                 non_interactive: true,
                 cancel: Some(token),
                 ..Default::default()
@@ -276,6 +282,16 @@ pub async fn clone_repository(
 
     state.active_jobs.remove(&job_id);
     res?;
+
+    if let Some(ref auth_in) = auth {
+        approve_https_credentials(&runner, &url, auth_in).await;
+        if auth_in.save_credentials.unwrap_or(false) {
+            if let Some(ssh_cmd) = auth_guard.ssh_command_for_config() {
+                let _ = persist_repo_ssh_command(&runner, Path::new(&target_dir), ssh_cmd).await;
+            }
+        }
+    }
+
     Ok(target_dir)
 }
 

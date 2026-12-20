@@ -42,6 +42,8 @@ pub struct SerializedError {
     pub branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_kind: Option<&'static str>,
 }
 
 impl Serialize for AppError {
@@ -55,18 +57,21 @@ impl Serialize for AppError {
                 message: self.to_string(),
                 branch: None,
                 worktree_path: None,
+                auth_kind: None,
             },
-            AppError::GitCommand { .. } => SerializedError {
+            AppError::GitCommand { stderr, .. } => SerializedError {
                 kind: "git_command",
                 message: self.to_string(),
                 branch: None,
                 worktree_path: None,
+                auth_kind: crate::git::auth::classify_git_auth_error(stderr),
             },
             AppError::Cancelled => SerializedError {
                 kind: "cancelled",
                 message: self.to_string(),
                 branch: None,
                 worktree_path: None,
+                auth_kind: None,
             },
             AppError::BranchInUse {
                 branch,
@@ -76,30 +81,35 @@ impl Serialize for AppError {
                 message: self.to_string(),
                 branch: Some(branch.clone()),
                 worktree_path: Some(worktree_path.clone()),
+                auth_kind: None,
             },
             AppError::Repo(_) => SerializedError {
                 kind: "repo",
                 message: self.to_string(),
                 branch: None,
                 worktree_path: None,
+                auth_kind: None,
             },
             AppError::Conflict(_) => SerializedError {
                 kind: "conflict",
                 message: self.to_string(),
                 branch: None,
                 worktree_path: None,
+                auth_kind: None,
             },
             AppError::InvalidInput(_) => SerializedError {
                 kind: "invalid_input",
                 message: self.to_string(),
                 branch: None,
                 worktree_path: None,
+                auth_kind: None,
             },
             _ => SerializedError {
                 kind: "internal",
                 message: self.to_string(),
                 branch: None,
                 worktree_path: None,
+                auth_kind: None,
             },
         };
         payload.serialize(serializer)

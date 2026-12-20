@@ -10,6 +10,7 @@ import type {
   DropCommitsResult,
   EditCommitMessageInfo,
   FileHistoryPage,
+  GitAuthInput,
   GitEnvInfo,
   GitLogEntry,
   GraphRow,
@@ -73,6 +74,7 @@ export const ipc = {
       branch?: string | null;
       depth?: number | null;
       recurseSubmodules?: boolean;
+      auth?: GitAuthInput | null;
     },
     onLine?: (line: string) => void
   ) =>
@@ -83,6 +85,7 @@ export const ipc = {
       branch: options?.branch ?? null,
       depth: options?.depth ?? null,
       recurseSubmodules: options?.recurseSubmodules ?? false,
+      auth: options?.auth ?? null,
       onProgress: makeChannel(onLine),
     }),
   cancelJob: (jobId: string) => invoke<void>("cancel_job", { jobId }),
@@ -282,25 +285,29 @@ export const ipc = {
     repoPath: string,
     remote: string | null,
     prune: boolean,
-    onLine?: (line: string) => void
+    onLine?: (line: string) => void,
+    auth?: GitAuthInput | null
   ) =>
     invoke<void>("fetch_remote", {
       jobId,
       repoPath,
       remote,
       prune,
+      auth: auth ?? null,
       onProgress: makeChannel(onLine),
     }),
   pullBranch: (
     jobId: string,
     repoPath: string,
     strategy: "ff-only" | "merge" | "rebase",
-    onLine?: (line: string) => void
+    onLine?: (line: string) => void,
+    auth?: GitAuthInput | null
   ) =>
     invoke<void>("pull_branch", {
       jobId,
       repoPath,
       strategy,
+      auth: auth ?? null,
       onProgress: makeChannel(onLine),
     }),
   pushBranch: (
@@ -311,7 +318,8 @@ export const ipc = {
     forceWithLease: boolean,
     setUpstream: boolean,
     tags: boolean,
-    onLine?: (line: string) => void
+    onLine?: (line: string) => void,
+    auth?: GitAuthInput | null
   ) =>
     invoke<void>("push_branch", {
       jobId,
@@ -321,6 +329,7 @@ export const ipc = {
       forceWithLease,
       setUpstream,
       tags,
+      auth: auth ?? null,
       onProgress: makeChannel(onLine),
     }),
   listStashes: (repoPath: string) => invoke<StashItem[]>("list_stashes", { repoPath }),

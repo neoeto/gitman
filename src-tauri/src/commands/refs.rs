@@ -1,4 +1,5 @@
 use crate::error::AppResult;
+use crate::git::auth::GitAuthInput;
 use crate::git::gix_reader::inspect_repo_dirs;
 use crate::git::ops_refs::{self, RemoteInfo, StashFileChange};
 use crate::git::parse::{ParsedDiff, RefItem, StashItem};
@@ -211,6 +212,7 @@ pub async fn fetch_remote(
     repo_path: String,
     remote: Option<String>,
     prune: bool,
+    auth: Option<GitAuthInput>,
     on_progress: Channel<String>,
 ) -> AppResult<()> {
     let runner = state.runner()?;
@@ -225,6 +227,7 @@ pub async fn fetch_remote(
         Path::new(&repo_path),
         remote.as_deref(),
         prune,
+        auth.as_ref(),
         Some(token),
         |line| {
             let _ = on_progress.send(line);
@@ -241,6 +244,7 @@ pub async fn pull_branch(
     job_id: String,
     repo_path: String,
     strategy: String,
+    auth: Option<GitAuthInput>,
     on_progress: Channel<String>,
 ) -> AppResult<()> {
     let runner = state.runner()?;
@@ -253,6 +257,7 @@ pub async fn pull_branch(
         &runner,
         Path::new(&repo_path),
         &strategy,
+        auth.as_ref(),
         Some(token),
         |line| {
             let _ = on_progress.send(line);
@@ -273,6 +278,7 @@ pub async fn push_branch(
     force_with_lease: bool,
     set_upstream: bool,
     tags: bool,
+    auth: Option<GitAuthInput>,
     on_progress: Channel<String>,
 ) -> AppResult<()> {
     let runner = state.runner()?;
@@ -286,6 +292,7 @@ pub async fn push_branch(
         force_with_lease,
         set_upstream,
         tags,
+        auth.as_ref(),
         Some(token),
         |line| {
             let _ = on_progress.send(line);

@@ -54,6 +54,7 @@ import { CommandPalette } from "@/components/common/CommandPalette";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
 import { SettingsModal } from "@/components/common/SettingsModal";
 import { DialogHost } from "@/components/common/DialogModal";
+import { AuthHost } from "@/components/common/AuthModal";
 import { GitConsoleDrawer } from "@/components/common/GitConsoleDrawer";
 import { ToastHost } from "@/components/common/Toast";
 import {
@@ -392,6 +393,7 @@ export default function App() {
       <StashPreviewModal />
       <AddSubmoduleModal />
       <DialogHost />
+      <AuthHost />
       <ToastHost />
     </div>
   );

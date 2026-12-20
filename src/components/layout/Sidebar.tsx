@@ -46,6 +46,7 @@ import {
   refs,
   remotes,
   repos,
+  runRemoteWithAuth,
   runWithProgress,
   setActiveView,
   setAddSubmoduleModalOpen,
@@ -659,8 +660,9 @@ export function Sidebar() {
         icon: <Upload size={13} class="opacity-75" />,
         disabled: !!busyTask(),
         onSelect: () => {
-          void runWithProgress(`${t("push")} ${r.name}`, (jobId, push) =>
-            ipc.pushBranch(jobId, p, defaultRemote, r.name, false, !r.upstream, false, push)
+          const remoteUrl = remotes().find((x) => x.name === defaultRemote)?.pushUrl || remotes().find((x) => x.name === defaultRemote)?.fetchUrl;
+          void runRemoteWithAuth(`${t("push")} ${r.name}`, remoteUrl, (jobId, push, auth) =>
+            ipc.pushBranch(jobId, p, defaultRemote, r.name, false, !r.upstream, false, push, auth)
           );
         },
       });
@@ -1536,8 +1538,8 @@ export function Sidebar() {
                               e.stopPropagation();
                               const p = activeRepoPath();
                               if (!p) return;
-                              void runWithProgress(`${t("fetch")} ${rem.name}`, (jobId, push) =>
-                                ipc.fetchRemote(jobId, p, rem.name, prefs().fetchPrune, push)
+                              void runRemoteWithAuth(`${t("fetch")} ${rem.name}`, rem.fetchUrl, (jobId, push, auth) =>
+                                ipc.fetchRemote(jobId, p, rem.name, prefs().fetchPrune, push, auth)
                               );
                             }}
                           >

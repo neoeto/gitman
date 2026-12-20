@@ -27,8 +27,9 @@ import {
   openPathAsTab,
   prefs,
   refreshAllActiveRepo,
+  remotes,
   repoStatus,
-  runWithProgress,
+  runRemoteWithAuth,
   setCloneModalOpen,
   setPaletteOpen,
   setSettingsOpen,
@@ -106,21 +107,27 @@ export function TitleBar() {
     });
   });
 
+  const primaryRemoteHint = () =>
+    remotes().find((r) => r.name === "origin")?.fetchUrl ?? remotes()[0]?.fetchUrl;
+
   const handleFetch = async () => {
     const p = activeRepoPath();
     if (!p) return;
-    await runWithProgress(t("fetch"), (jobId, push) =>
-      ipc.fetchRemote(jobId, p, null, prefs().fetchPrune, push)
+    await runRemoteWithAuth(t("fetch"), primaryRemoteHint(), (jobId, push, auth) =>
+      ipc.fetchRemote(jobId, p, null, prefs().fetchPrune, push, auth)
     );
   };
 
   const handlePull = async () => {
     const p = activeRepoPath();
     if (!p) return;
-    await runWithProgress(t("pull"), (jobId, push) =>
-      ipc.pullBranch(jobId, p, "ff-only", push).catch(() =>
-        ipc.pullBranch(jobId, p, "merge", push)
-      )
+    await runRemoteWithAuth(t("pull"), primaryRemoteHint(), (jobId, push, auth) =>
+      ipc.pullBranch(jobId, p, "ff-only", push, auth).catch((err) => {
+        if (err && typeof err === "object" && "auth_kind" in err && err.auth_kind) {
+          throw err;
+        }
+        return ipc.pullBranch(jobId, p, "merge", push, auth);
+      })
     );
   };
 
@@ -128,8 +135,8 @@ export function TitleBar() {
     const p = activeRepoPath();
     if (!p) return;
     const st = repoStatus();
-    await runWithProgress(t("push"), (jobId, push) =>
-      ipc.pushBranch(jobId, p, null, null, false, !st?.upstream, false, push)
+    await runRemoteWithAuth(t("push"), primaryRemoteHint(), (jobId, push, auth) =>
+      ipc.pushBranch(jobId, p, null, null, false, !st?.upstream, false, push, auth)
     );
   };
 

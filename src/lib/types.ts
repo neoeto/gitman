@@ -395,11 +395,21 @@ export interface BisectActionResult {
   state: BisectState;
 }
 
+export interface GitAuthInput {
+  username?: string | null;
+  password?: string | null;
+  saveCredentials?: boolean;
+  sshKeyPath?: string | null;
+  sshPassphrase?: string | null;
+  acceptNewHostKey?: boolean;
+}
+
 export interface AppErrorPayload {
   kind: string;
   message: string;
   branch?: string;
   worktree_path?: string;
+  auth_kind?: "https" | "ssh" | "ssh_host_key";
 }
 
 export interface RepoChangedEvent {

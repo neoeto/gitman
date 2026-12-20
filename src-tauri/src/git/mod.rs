@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod env;
 pub mod gix_reader;
 pub mod graph;

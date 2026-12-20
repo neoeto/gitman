@@ -1,4 +1,8 @@
 use crate::error::{AppError, AppResult};
+use crate::git::auth::{
+    approve_https_credentials, persist_repo_ssh_command, resolve_remote_url, AuthEnvGuard,
+    GitAuthInput,
+};
 use crate::git::parse::{
     parse_refs_z, parse_stash_z, parse_unified_diff, parse_worktree_list_z, ParsedDiff, RefItem,
     StashItem,
@@ -409,6 +413,7 @@ pub async fn fetch_stream<F>(
     repo_path: &Path,
     remote: Option<&str>,
     prune: bool,
+    auth: Option<&GitAuthInput>,
     cancel: Option<CancellationToken>,
     on_line: F,
 ) -> AppResult<()>
@@ -423,11 +428,13 @@ where
         Some(r) => args.push(r.into()),
         None => args.push("--all".into()),
     }
+    let auth_guard = AuthEnvGuard::prepare(auth)?;
     runner
         .run_streaming(
             RunOptions {
                 cwd: Some(repo_path),
                 args,
+                env: auth_guard.env.clone(),
                 non_interactive: true,
                 cancel,
                 ..Default::default()
@@ -435,6 +442,16 @@ where
             on_line,
         )
         .await?;
+    if let Some(auth_in) = auth {
+        if let Some(url) = resolve_remote_url(runner, repo_path, remote).await {
+            approve_https_credentials(runner, &url, auth_in).await;
+        }
+        if auth_in.save_credentials.unwrap_or(false) {
+            if let Some(ssh_cmd) = auth_guard.ssh_command_for_config() {
+                let _ = persist_repo_ssh_command(runner, repo_path, ssh_cmd).await;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -442,6 +459,7 @@ pub async fn pull_stream<F>(
     runner: &GitRunner,
     repo_path: &Path,
     strategy: &str, // "ff-only" | "merge" | "rebase"
+    auth: Option<&GitAuthInput>,
     cancel: Option<CancellationToken>,
     on_line: F,
 ) -> AppResult<()>
@@ -454,11 +472,13 @@ where
         "rebase" => args.push("--rebase".into()),
         _ => args.push("--no-rebase".into()),
     }
+    let auth_guard = AuthEnvGuard::prepare(auth)?;
     runner
         .run_streaming(
             RunOptions {
                 cwd: Some(repo_path),
                 args,
+                env: auth_guard.env.clone(),
                 non_interactive: true,
                 cancel,
                 ..Default::default()
@@ -466,6 +486,16 @@ where
             on_line,
         )
         .await?;
+    if let Some(auth_in) = auth {
+        if let Some(url) = resolve_remote_url(runner, repo_path, None).await {
+            approve_https_credentials(runner, &url, auth_in).await;
+        }
+        if auth_in.save_credentials.unwrap_or(false) {
+            if let Some(ssh_cmd) = auth_guard.ssh_command_for_config() {
+                let _ = persist_repo_ssh_command(runner, repo_path, ssh_cmd).await;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -477,6 +507,7 @@ pub async fn push_stream<F>(
     force_with_lease: bool,
     set_upstream: bool,
     tags: bool,
+    auth: Option<&GitAuthInput>,
     cancel: Option<CancellationToken>,
     on_line: F,
 ) -> AppResult<()>
@@ -499,11 +530,13 @@ where
             args.push(b.into());
         }
     }
+    let auth_guard = AuthEnvGuard::prepare(auth)?;
     runner
         .run_streaming(
             RunOptions {
                 cwd: Some(repo_path),
                 args,
+                env: auth_guard.env.clone(),
                 non_interactive: true,
                 cancel,
                 ..Default::default()
@@ -511,6 +544,16 @@ where
             on_line,
         )
         .await?;
+    if let Some(auth_in) = auth {
+        if let Some(url) = resolve_remote_url(runner, repo_path, remote).await {
+            approve_https_credentials(runner, &url, auth_in).await;
+        }
+        if auth_in.save_credentials.unwrap_or(false) {
+            if let Some(ssh_cmd) = auth_guard.ssh_command_for_config() {
+                let _ = persist_repo_ssh_command(runner, repo_path, ssh_cmd).await;
+            }
+        }
+    }
     Ok(())
 }
 
