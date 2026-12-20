@@ -1,5 +1,4 @@
 import { invertedEffects } from "@codemirror/commands";
-import { presentableDiff } from "@codemirror/merge";
 import {
   RangeSetBuilder,
   StateEffect,
@@ -22,6 +21,11 @@ import type {
   RegionStatus,
 } from "@/lib/merge3";
 import { createAdaptiveSyntaxHighlighting } from "@/lib/syntaxHighlight";
+import {
+  computeBlockWordDiff,
+  mergeInlineDiffRanges,
+  type InlineDiffRange,
+} from "@/lib/wordDiff";
 
 export { createAdaptiveSyntaxHighlighting };
 
@@ -42,6 +46,7 @@ export interface LiveRegion {
 
 export const replaceRegionsEffect = StateEffect.define<LiveRegion[]>();
 export const setActiveRegionEffect = StateEffect.define<number | null>();
+export const setWordDiffEffect = StateEffect.define<boolean>();
 
 export function buildInitialLiveRegions(
   regions: MergeRegion[],
@@ -154,6 +159,18 @@ export const activeRegionField = StateField.define<number | null>({
   update(value, tr) {
     for (const e of tr.effects) {
       if (e.is(setActiveRegionEffect)) {
+        return e.value;
+      }
+    }
+    return value;
+  },
+});
+
+export const wordDiffField = StateField.define<boolean>({
+  create: () => true,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setWordDiffEffect)) {
         return e.value;
       }
     }
@@ -413,7 +430,7 @@ function getRegionVisual(
       bg: "var(--resolved-bg)",
       bgActive: "var(--resolved-bg)",
       border: "var(--resolved-border)",
-      intraline: "var(--intraline-ours)",
+      intraline: "var(--intraline-resolved)",
     };
   }
   if (region.status === "manual") {
@@ -421,7 +438,7 @@ function getRegionVisual(
       bg: "var(--manual-bg)",
       bgActive: "var(--manual-bg)",
       border: "var(--manual-border)",
-      intraline: "var(--intraline-ours)",
+      intraline: "var(--intraline-manual)",
     };
   }
   return {
@@ -436,36 +453,71 @@ function addIntraLineMarks(
   items: { from: number; to: number; deco: Decoration }[],
   doc: Text,
   region: LiveRegion,
-  side: "ours" | "theirs",
+  side: "ours" | "center" | "theirs",
   bgColor: string
 ) {
-  const srcLines = side === "ours" ? region.oursLines : region.theirsLines;
-  const cmpLines =
-    region.baseLines.length > 0
-      ? region.baseLines
-      : side === "ours"
-      ? region.theirsLines
-      : region.oursLines;
-  if (srcLines.length === 0 || cmpLines.length === 0) return;
-  if (srcLines.length > 60 || cmpLines.length > 60) return;
+  let srcLines: string[];
+  let lineDiffs: Array<InlineDiffRange[] | undefined>;
 
-  const srcText = srcLines.join("\n");
-  const cmpText = cmpLines.join("\n");
-  if (srcText.length > 4000 || cmpText.length > 4000) return;
+  if (side === "center") {
+    srcLines = getLinesFromDoc(doc, region.startLine, region.endLine);
+    if (srcLines.length === 0) return;
 
-  const diffs = presentableDiff(cmpText, srcText, { timeout: 30, scanLimit: 1200 });
-  if (diffs.length === 0) return;
+    if (region.status === "unresolved") {
+      // Unresolved center shows Base (or working state); highlight tokens that ours/theirs modify
+      if (region.kind === "ours-only") {
+        lineDiffs = computeBlockWordDiff(region.oursLines, srcLines);
+      } else if (region.kind === "theirs-only") {
+        lineDiffs = computeBlockWordDiff(region.theirsLines, srcLines);
+      } else {
+        const vsOurs =
+          region.oursLines.length > 0
+            ? computeBlockWordDiff(region.oursLines, srcLines)
+            : [];
+        const vsTheirs =
+          region.theirsLines.length > 0
+            ? computeBlockWordDiff(region.theirsLines, srcLines)
+            : [];
+        lineDiffs = srcLines.map((_, idx) => {
+          const merged = mergeInlineDiffRanges(vsOurs[idx], vsTheirs[idx]);
+          return merged.length > 0 ? merged : undefined;
+        });
+      }
+    } else if (region.baseLines.length > 0) {
+      // Resolved or manually edited center: highlight words changed relative to Base
+      lineDiffs = computeBlockWordDiff(region.baseLines, srcLines);
+    } else if (region.status === "resolved-ours" && region.theirsLines.length > 0) {
+      lineDiffs = computeBlockWordDiff(region.theirsLines, srcLines);
+    } else if (region.status === "resolved-theirs" && region.oursLines.length > 0) {
+      lineDiffs = computeBlockWordDiff(region.oursLines, srcLines);
+    } else {
+      return;
+    }
+  } else {
+    srcLines = side === "ours" ? region.oursLines : region.theirsLines;
+    const cmpLines =
+      region.baseLines.length > 0
+        ? region.baseLines
+        : side === "ours"
+        ? region.theirsLines
+        : region.oursLines;
+    if (srcLines.length === 0 || cmpLines.length === 0) return;
+    lineDiffs = computeBlockWordDiff(cmpLines, srcLines);
+  }
 
-  const baseOffset =
-    region.startLine < doc.lines ? doc.line(region.startLine + 1).from : doc.length;
   const deco = Decoration.mark({
-    attributes: { style: `background: ${bgColor}; border-radius: 2px;` },
+    attributes: { style: `background: ${bgColor}; border-radius: 3px;` },
   });
 
-  for (const ch of diffs) {
-    if (ch.toB > ch.fromB) {
-      const from = Math.min(doc.length, baseOffset + ch.fromB);
-      const to = Math.min(doc.length, baseOffset + ch.toB);
+  for (let li = 0; li < srcLines.length; li++) {
+    const ranges = lineDiffs[li];
+    if (!ranges || ranges.length === 0) continue;
+    const docLineNo = region.startLine + li + 1;
+    if (docLineNo < 1 || docLineNo > doc.lines) continue;
+    const lineObj = doc.line(docLineNo);
+    for (const r of ranges) {
+      const from = Math.min(lineObj.to, lineObj.from + r.from);
+      const to = Math.min(lineObj.to, lineObj.from + r.to);
       if (to > from) {
         items.push({ from, to, deco });
       }
@@ -480,6 +532,7 @@ function buildDecorations(
 ): DecorationSet {
   const regions = state.field(regionsField, false) ?? [];
   const activeId = state.field(activeRegionField, false);
+  const wordDiffEnabled = state.field(wordDiffField, false) ?? true;
   const doc = state.doc;
   const items: { from: number; to: number; deco: Decoration; order: number }[] = [];
 
@@ -536,7 +589,7 @@ function buildDecorations(
       });
     }
 
-    if (side === "ours" || side === "theirs") {
+    if (wordDiffEnabled) {
       const markItems: { from: number; to: number; deco: Decoration }[] = [];
       addIntraLineMarks(markItems, doc, r, side, vis.intraline);
       for (const m of markItems) {
@@ -559,7 +612,7 @@ export function createMergeDecorationsExtension(
   side: "ours" | "center" | "theirs"
 ): Extension {
   return EditorView.decorations.compute(
-    ["doc", regionsField, activeRegionField],
+    ["doc", regionsField, activeRegionField, wordDiffField],
     (state) => buildDecorations(state, regionsField, side)
   );
 }

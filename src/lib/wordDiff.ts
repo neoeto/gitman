@@ -378,6 +378,56 @@ function alignChangeBlock(
 }
 
 /**
+ * Computes inline word-diff ranges for each line in `targetLines` when compared
+ * against `baseLines` (used by 3-way conflict side panes).
+ * Output length matches `targetLines.length`; unpaired or overly dissimilar lines are undefined.
+ */
+export function computeBlockWordDiff(
+  baseLines: string[],
+  targetLines: string[]
+): Array<InlineDiffRange[] | undefined> {
+  const result: Array<InlineDiffRange[] | undefined> = new Array(targetLines.length);
+  if (baseLines.length === 0 || targetLines.length === 0) return result;
+
+  const pairs = alignChangeBlock(baseLines, targetLines);
+  for (const [bPos, tPos] of pairs) {
+    const pairDiff = computeLinePairWordDiff(baseLines[bPos], targetLines[tPos]);
+    if (pairDiff && pairDiff.newRanges.length > 0) {
+      result[tPos] = pairDiff.newRanges;
+    }
+  }
+  return result;
+}
+
+/**
+ * Merges multiple arrays of inline diff ranges into sorted, non-overlapping coalesced ranges.
+ */
+export function mergeInlineDiffRanges(
+  ...lists: Array<InlineDiffRange[] | undefined>
+): InlineDiffRange[] {
+  const flat: InlineDiffRange[] = [];
+  for (const list of lists) {
+    if (!list) continue;
+    for (const r of list) {
+      if (r.to > r.from) flat.push({ from: r.from, to: r.to });
+    }
+  }
+  if (flat.length <= 1) return flat;
+  flat.sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged: InlineDiffRange[] = [flat[0]];
+  for (let i = 1; i < flat.length; i++) {
+    const curr = flat[i];
+    const prev = merged[merged.length - 1];
+    if (curr.from <= prev.to) {
+      if (curr.to > prev.to) prev.to = curr.to;
+    } else {
+      merged.push(curr);
+    }
+  }
+  return merged;
+}
+
+/**
  * Computes inline word-diff highlight ranges for every hunk and line in a parsed diff.
  * Output shape mirrors `hunks[hIdx].lines[lIdx]` (undefined when a line has no inline diff).
  */

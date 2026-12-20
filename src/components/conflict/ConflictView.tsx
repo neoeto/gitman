@@ -20,6 +20,7 @@ import {
   ExternalLink,
   Eye,
   GitMerge,
+  Highlighter,
   Maximize2,
   Minimize2,
   PanelLeftClose,
@@ -90,6 +91,8 @@ import {
   measureRegionY,
   replaceRegionsEffect,
   setActiveRegionEffect,
+  setWordDiffEffect,
+  wordDiffField,
   type LiveRegion,
 } from "./mergeExtensions";
 import { MergeGutter, type GutterGeometryItem } from "./MergeGutter";
@@ -795,6 +798,7 @@ export function ConflictView() {
           keymap.of(defaultKeymap),
           leftRegionsField,
           activeRegionField.init(() => firstTargetId),
+          wordDiffField.init(() => prefs().wordDiff ?? true),
           createMergeDecorationsExtension(leftRegionsField, "ours"),
         ]),
       }),
@@ -809,6 +813,7 @@ export function ConflictView() {
           keymap.of([...defaultKeymap, ...historyKeymap]),
           centerRegionsField,
           activeRegionField.init(() => firstTargetId),
+          wordDiffField.init(() => prefs().wordDiff ?? true),
           createMergeHistoryInverter(centerRegionsField),
           createMergeDecorationsExtension(centerRegionsField, "center"),
           EditorView.updateListener.of((u) => {
@@ -838,6 +843,7 @@ export function ConflictView() {
           keymap.of(defaultKeymap),
           rightRegionsField,
           activeRegionField.init(() => firstTargetId),
+          wordDiffField.init(() => prefs().wordDiff ?? true),
           createMergeDecorationsExtension(rightRegionsField, "theirs"),
         ]),
       }),
@@ -967,6 +973,18 @@ export function ConflictView() {
     rawView?.dispatch({ effects: eff });
     baseView?.dispatch({ effects: eff });
     scheduleGeometryUpdate();
+  });
+
+  // Sync inline word-diff highlight toggle across mounted three-way panes without remounting
+  let prevWordDiff = prefs().wordDiff ?? true;
+  createEffect(() => {
+    const enabled = prefs().wordDiff ?? true;
+    if (enabled === prevWordDiff) return;
+    prevWordDiff = enabled;
+    const eff = setWordDiffEffect.of(enabled);
+    leftView?.dispatch({ effects: eff });
+    centerView?.dispatch({ effects: eff });
+    rightView?.dispatch({ effects: eff });
   });
 
   const loadFile = async (filePath: string, force = false) => {
@@ -1711,6 +1729,19 @@ export function ConflictView() {
                       title={`${t("redo")} (⌘⇧Z)`}
                     >
                       <Redo2 size={12} />
+                    </button>
+
+                    <button
+                      class={`glass-btn !py-0.5 !px-1.5 text-[11px] ${
+                        (prefs().wordDiff ?? true) ? "!border-[var(--accent)]" : ""
+                      }`}
+                      onClick={() =>
+                        void updatePrefs({ wordDiff: !(prefs().wordDiff ?? true) })
+                      }
+                      title={t("wordDiff")}
+                    >
+                      <Highlighter size={11} />
+                      <span>{t("wordDiffShort")}</span>
                     </button>
 
                     <button
