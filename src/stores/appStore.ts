@@ -61,6 +61,8 @@ const defaultPrefs: Preferences = {
 };
 
 export const [gitEnv, setGitEnv] = createSignal<GitEnvInfo | null>(null);
+export const [gitEnvChecked, setGitEnvChecked] = createSignal(false);
+export const [workspaceReady, setWorkspaceReady] = createSignal(false);
 export const [groups, setGroups] = createSignal<RepoGroup[]>([]);
 export const [repos, setRepos] = createSignal<RepoEntry[]>([]);
 export const [repoSummaries, setRepoSummaries] = createSignal<Record<string, RepoSummary>>({});
@@ -280,15 +282,31 @@ export async function updatePrefs(patch: Partial<Preferences>) {
 
 export async function initApp() {
   try {
-    const [env, cfg] = await Promise.all([ipc.getGitEnv(), ipc.getWorkspaceConfig()]);
-    setGitEnv(env);
-    setGroups(cfg.groups || []);
-    setRepos(cfg.repos || []);
-    setTabs(cfg.tabs || []);
-    setActiveTabId(cfg.activeTabId || null);
+    // Start Git environment probing in parallel, without blocking initial workspace
+    // rendering on local binary discovery (which can be slower on Windows).
+    const gitEnvPromise = ipc
+      .getGitEnv()
+      .then((env) => {
+        batch(() => {
+          setGitEnv(env);
+          setGitEnvChecked(true);
+        });
+      })
+      .catch(() => {
+        setGitEnvChecked(true);
+      });
+
+    const cfg = await ipc.getWorkspaceConfig();
     const loadedPrefs = { ...defaultPrefs, ...(cfg.preferences || {}) };
-    setPrefs(loadedPrefs);
     applyDomAppearance(loadedPrefs);
+    batch(() => {
+      setGroups(cfg.groups || []);
+      setRepos(cfg.repos || []);
+      setTabs(cfg.tabs || []);
+      setActiveTabId(cfg.activeTabId || null);
+      setPrefs(loadedPrefs);
+      setWorkspaceReady(true);
+    });
 
     // Load any saved custom background image asynchronously
     const bgFileName =
@@ -444,6 +462,8 @@ export async function initApp() {
       }
     });
 
+    await gitEnvPromise;
+
     const curPath = activeRepoPath();
     if (curPath) {
       void ipc.watchRepo(curPath).catch(() => {});
@@ -453,6 +473,8 @@ export async function initApp() {
       void refreshRepoSummaries();
     }
   } catch (err) {
+    setWorkspaceReady(true);
+    setGitEnvChecked(true);
     handleError(err);
   }
 }

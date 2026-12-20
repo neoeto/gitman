@@ -70,6 +70,7 @@ import {
   t,
   toggleRepoFavorite,
   toggleRepoGroupCollapsed,
+  workspaceReady,
 } from "@/stores/appStore";
 import { layout, updateLayout } from "@/stores/layoutStore";
 import {
@@ -1179,7 +1180,7 @@ export function RepoListSection(props: RepoListSectionProps) {
           </Show>
 
           {/* Empty / No Match States */}
-          <Show when={repos().length === 0}>
+          <Show when={workspaceReady() && repos().length === 0}>
             <div class="rounded-xl px-2.5 py-3 text-center text-[11px] text-[var(--text-muted)]">
               <div>{t("noReposYet")}</div>
               <button

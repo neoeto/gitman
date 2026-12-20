@@ -23,6 +23,7 @@ import {
   conflictMaximized,
   customBgImage,
   gitEnv,
+  gitEnvChecked,
   initApp,
   openPathAsTab,
   openScanModal,
@@ -33,6 +34,7 @@ import {
   setConflictMaximized,
   sidebarCollapsed,
   t,
+  workspaceReady,
 } from "@/stores/appStore";
 import { TitleBar } from "@/components/layout/TitleBar";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -253,7 +255,7 @@ export default function App() {
         </Show>
 
         <main class="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <Show when={!gitEnv()}>
+          <Show when={gitEnvChecked() && !gitEnv()}>
             <div
               class="glass-panel banner-enter mx-2 mt-2 flex items-center gap-2 rounded-xl px-3.5 py-2 text-[12px]"
               style={{ background: "var(--danger-soft)", color: "var(--danger)" }}
@@ -266,57 +268,59 @@ export default function App() {
           <Show
             when={activeRepoPath()}
             fallback={
-              <div class="flex flex-1 items-center justify-center p-6">
-                <div class="glass-float glass-refract-rim flex max-w-md flex-col items-center rounded-3xl p-8 text-center">
-                  <div
-                    class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl"
-                    style={{
-                      background: "linear-gradient(135deg, var(--accent) 0%, var(--purple) 100%)",
-                      color: "#fff",
-                      "box-shadow": "0 12px 28px rgba(2, 132, 199, 0.32)",
-                    }}
-                  >
-                    <GitBranch size={28} />
-                  </div>
-                  <h1 class="text-[20px] font-bold tracking-tight">{t("noRepoTitle")}</h1>
-                  <p class="mt-1.5 text-[13px] text-[var(--text-secondary)]">
-                    {t("noRepoSubtitle")}
-                  </p>
-                  <div class="mt-6 flex flex-wrap justify-center gap-2">
-                    <button
-                      class="glass-btn glass-btn-primary !px-4 !py-2"
-                      onClick={() => void handleOpenRepo()}
-                      ref={attachSheen}
+              <Show when={workspaceReady()} fallback={<div class="flex-1" />}>
+                <div class="flex flex-1 items-center justify-center p-6">
+                  <div class="glass-float glass-refract-rim flex max-w-md flex-col items-center rounded-3xl p-8 text-center">
+                    <div
+                      class="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl"
+                      style={{
+                        background: "linear-gradient(135deg, var(--accent) 0%, var(--purple) 100%)",
+                        color: "#fff",
+                        "box-shadow": "0 12px 28px rgba(2, 132, 199, 0.32)",
+                      }}
                     >
-                      <FolderPlus size={14} />
-                      <span>{t("openRepo")}</span>
-                    </button>
-                    <button
-                      class="glass-btn !px-4 !py-2"
-                      onClick={() => openScanModal(null)}
-                      ref={attachSheen}
-                    >
-                      <FolderSearch size={14} />
-                      <span>{t("scanFolderImport")}</span>
-                    </button>
-                    <button
-                      class="glass-btn !px-4 !py-2"
-                      onClick={() => setCloneModalOpen(true)}
-                      ref={attachSheen}
-                    >
-                      <Cloud size={14} />
-                      <span>{t("cloneRepo")}</span>
-                    </button>
-                    <button
-                      class="glass-btn !px-4 !py-2"
-                      onClick={() => void handleInitRepo()}
-                      ref={attachSheen}
-                    >
-                      <span>{t("initRepo")}</span>
-                    </button>
+                      <GitBranch size={28} />
+                    </div>
+                    <h1 class="text-[20px] font-bold tracking-tight">{t("noRepoTitle")}</h1>
+                    <p class="mt-1.5 text-[13px] text-[var(--text-secondary)]">
+                      {t("noRepoSubtitle")}
+                    </p>
+                    <div class="mt-6 flex flex-wrap justify-center gap-2">
+                      <button
+                        class="glass-btn glass-btn-primary !px-4 !py-2"
+                        onClick={() => void handleOpenRepo()}
+                        ref={attachSheen}
+                      >
+                        <FolderPlus size={14} />
+                        <span>{t("openRepo")}</span>
+                      </button>
+                      <button
+                        class="glass-btn !px-4 !py-2"
+                        onClick={() => openScanModal(null)}
+                        ref={attachSheen}
+                      >
+                        <FolderSearch size={14} />
+                        <span>{t("scanFolderImport")}</span>
+                      </button>
+                      <button
+                        class="glass-btn !px-4 !py-2"
+                        onClick={() => setCloneModalOpen(true)}
+                        ref={attachSheen}
+                      >
+                        <Cloud size={14} />
+                        <span>{t("cloneRepo")}</span>
+                      </button>
+                      <button
+                        class="glass-btn !px-4 !py-2"
+                        onClick={() => void handleInitRepo()}
+                        ref={attachSheen}
+                      >
+                        <span>{t("initRepo")}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </Show>
             }
           >
             {/* Segmented glass view switcher + inline operation actions */}
