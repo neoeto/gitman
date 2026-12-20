@@ -1,17 +1,31 @@
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import {
   AlertTriangle,
   Check,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
   EyeOff,
   FileSearch,
+  Folder,
   FolderOpen,
+  FolderTree,
   History,
+  List,
   Minus,
   Plus,
+  Search,
   Undo2,
+  X,
 } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
+import {
+  buildStatusFileTree,
+  collectFolderKeys,
+  type FileTreeFolder,
+  type FileTreeNode,
+} from "@/lib/fileTree";
 import type { ParsedDiff, StatusEntry } from "@/lib/types";
 import {
   activeRepoPath,
@@ -54,9 +68,17 @@ export function ChangesView() {
   const [signOff, setSignOff] = createSignal(false);
   const [noVerify, setNoVerify] = createSignal(false);
   const [committing, setCommitting] = createSignal(false);
+  const [fileFilter, setFileFilter] = createSignal("");
+  const [collapsedFolders, setCollapsedFolders] = createSignal<Set<string>>(new Set());
   const [fileMenu, setFileMenu] = createSignal<{
     entry: StatusEntry;
     staged: boolean;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [folderMenu, setFolderMenu] = createSignal<{
+    folder: FileTreeFolder;
+    section: "conflicted" | "staged" | "unstaged";
     x: number;
     y: number;
   } | null>(null);
@@ -110,7 +132,10 @@ export function ChangesView() {
       () => {
         setSelected(null);
         setDiff(null);
+        setFileFilter("");
+        setCollapsedFolders(new Set<string>());
         setFileMenu(null);
+        setFolderMenu(null);
       },
       { defer: true }
     )
@@ -348,13 +373,186 @@ export function ChangesView() {
     return items;
   };
 
-  const FileRow = (p: { entry: StatusEntry; staged: boolean }) => {
+  const handleDiscardFolder = async (folder: FileTreeFolder) => {
+    const rp = activeRepoPath();
+    if (!rp || folder.entries.length === 0) return;
+    const tracked = folder.entries.filter((e) => !e.untracked).map((e) => e.path);
+    const untracked = folder.entries.filter((e) => e.untracked).map((e) => e.path);
+    const ok = await confirmDialog({
+      title: t("discardFolderTitle"),
+      description: t("discardFolderDesc").replace("{count}", String(folder.entries.length)),
+      detail: folder.key,
+      warning:
+        untracked.length > 0
+          ? t("discardFolderUntrackedNote").replace("{count}", String(untracked.length))
+          : t("discardFileWarning"),
+      confirmLabel: t("discardConfirm"),
+      danger: true,
+    });
+    if (!ok) return;
+    await ipc.discardFiles(rp, tracked, untracked).catch(handleError);
+    await refreshAllActiveRepo();
+  };
+
+  const handleStageFolder = async (folder: FileTreeFolder) => {
+    const rp = activeRepoPath();
+    if (!rp || folder.entries.length === 0) return;
+    await ipc
+      .stageFiles(
+        rp,
+        folder.entries.map((e) => e.path)
+      )
+      .catch(handleError);
+    await refreshAllActiveRepo();
+  };
+
+  const handleUnstageFolder = async (folder: FileTreeFolder) => {
+    const rp = activeRepoPath();
+    if (!rp || folder.entries.length === 0) return;
+    await ipc
+      .unstageFiles(
+        rp,
+        folder.entries.map((e) => e.path)
+      )
+      .catch(handleError);
+    await refreshAllActiveRepo();
+  };
+
+  const folderCollapseId = (section: string, key: string) => `${section}:${key}`;
+
+  const isFolderCollapsed = (section: string, key: string) => {
+    if (fileFilter().trim()) return false;
+    return collapsedFolders().has(folderCollapseId(section, key));
+  };
+
+  const toggleFolderCollapsed = (section: string, key: string) => {
+    const id = folderCollapseId(section, key);
+    const next = new Set(collapsedFolders());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setCollapsedFolders(next);
+  };
+
+  const filterNeedle = () => fileFilter().trim().toLowerCase();
+  const matchesFilter = (entry: StatusEntry) => {
+    const q = filterNeedle();
+    if (!q) return true;
+    return entry.path.toLowerCase().includes(q);
+  };
+
+  const filteredConflicted = createMemo(() =>
+    (repoStatus()?.conflicted ?? []).filter(matchesFilter)
+  );
+  const filteredStaged = createMemo(() => (repoStatus()?.staged ?? []).filter(matchesFilter));
+  const filteredUnstaged = createMemo(() =>
+    [...(repoStatus()?.unstaged ?? []), ...(repoStatus()?.untracked ?? [])].filter(matchesFilter)
+  );
+
+  const conflictedTree = createMemo(() => buildStatusFileTree(filteredConflicted()));
+  const stagedTree = createMemo(() => buildStatusFileTree(filteredStaged()));
+  const unstagedTree = createMemo(() => buildStatusFileTree(filteredUnstaged()));
+
+  const allFolderIds = createMemo(() => [
+    ...collectFolderKeys(conflictedTree()).map((k) => folderCollapseId("conflicted", k)),
+    ...collectFolderKeys(stagedTree()).map((k) => folderCollapseId("staged", k)),
+    ...collectFolderKeys(unstagedTree()).map((k) => folderCollapseId("unstaged", k)),
+  ]);
+
+  const anyFolderExpanded = () => {
+    const ids = allFolderIds();
+    if (ids.length === 0) return false;
+    const collapsed = collapsedFolders();
+    return ids.some((id) => !collapsed.has(id));
+  };
+
+  const toggleExpandCollapseAll = () => {
+    const ids = allFolderIds();
+    if (ids.length === 0) return;
+    if (anyFolderExpanded()) {
+      setCollapsedFolders(new Set(ids));
+    } else {
+      setCollapsedFolders(new Set<string>());
+    }
+  };
+
+  const buildFolderMenuItems = (): ContextMenuEntry[] => {
+    const m = folderMenu();
+    const rp = activeRepoPath();
+    if (!m || !rp) return [];
+    const { folder, section } = m;
+    const items: ContextMenuEntry[] = [];
+
+    if (section === "staged") {
+      items.push({
+        kind: "item",
+        label: `${t("unstageFolder")} (${folder.entries.length})`,
+        icon: <Minus size={13} style={{ color: "var(--accent)" }} />,
+        accent: true,
+        onSelect: () => void handleUnstageFolder(folder),
+      });
+    } else if (section === "unstaged") {
+      items.push(
+        {
+          kind: "item",
+          label: `${t("stageFolder")} (${folder.entries.length})`,
+          icon: <Plus size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: () => void handleStageFolder(folder),
+        },
+        {
+          kind: "item",
+          label: `${t("discardFolder")} (${folder.entries.length})`,
+          icon: <Undo2 size={13} />,
+          danger: true,
+          onSelect: () => void handleDiscardFolder(folder),
+        }
+      );
+    }
+
+    if (items.length > 0) {
+      items.push({ kind: "separator" });
+    }
+
+    items.push(
+      {
+        kind: "item",
+        label: t("revealInFinder"),
+        icon: <FolderOpen size={13} class="opacity-75" />,
+        onSelect: () => void ipc.revealInFileManager(rp, folder.key).catch(handleError),
+      },
+      {
+        kind: "item",
+        label: t("copyRelativePath"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          void navigator.clipboard.writeText(folder.key);
+          notify("info", `${t("copiedToClipboard")}: ${folder.key}`);
+        },
+      },
+      {
+        kind: "item",
+        label: t("copyFullPath"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          const full = joinFullPath(rp, folder.key);
+          void navigator.clipboard.writeText(full);
+          notify("info", `${t("copiedToClipboard")}: ${full}`);
+        },
+      }
+    );
+
+    return items;
+  };
+
+  const FileRow = (p: { entry: StatusEntry; staged: boolean; label?: string; depth?: number }) => {
     const isMenuTarget = () =>
       fileMenu()?.entry.path === p.entry.path && fileMenu()?.staged === p.staged;
+    const indentPx = () => (p.depth ? p.depth * 14 + 8 : 8);
     return (
     <div
-      class="group flex items-center gap-2 rounded-lg px-2 py-1 text-[12px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
+      class="group flex items-center gap-2 rounded-lg py-1 pr-2 text-[12px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
       style={{
+        "padding-left": `${indentPx()}px`,
         background:
           selected()?.entry.path === p.entry.path && selected()?.staged === p.staged
             ? "var(--accent-soft)"
@@ -368,6 +566,7 @@ export function ChangesView() {
         e.preventDefault();
         e.stopPropagation();
         window.getSelection()?.removeAllRanges();
+        setFolderMenu(null);
         setFileMenu({ entry: p.entry, staged: p.staged, x: e.clientX, y: e.clientY });
       }}
       onClick={() => {
@@ -386,7 +585,7 @@ export function ChangesView() {
         {p.entry.conflicted ? "!" : p.staged ? p.entry.indexStatus : p.entry.worktreeStatus}
       </span>
       <span class="truncate flex-1" title={p.entry.path}>
-        {p.entry.path}
+        {p.label ?? p.entry.path}
       </span>
       <div class="hidden group-hover:flex items-center gap-0.5 shrink-0">
         <Show when={!p.staged && !p.entry.conflicted}>
@@ -434,6 +633,122 @@ export function ChangesView() {
     );
   };
 
+  const TreeNodes = (p: {
+    nodes: FileTreeNode[];
+    section: "conflicted" | "staged" | "unstaged";
+    staged: boolean;
+    depth?: number;
+  }) => {
+    const depth = () => p.depth ?? 0;
+    return (
+      <For each={p.nodes}>
+        {(node) => {
+          if (node.kind === "file") {
+            return (
+              <FileRow
+                entry={node.entry}
+                staged={p.staged}
+                label={node.name}
+                depth={depth()}
+              />
+            );
+          }
+          const collapsed = () => isFolderCollapsed(p.section, node.key);
+          const isMenuTarget = () =>
+            folderMenu()?.folder.key === node.key && folderMenu()?.section === p.section;
+          return (
+            <div>
+              <div
+                class="group flex items-center gap-1.5 rounded-lg py-1 pr-2 text-[11.5px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
+                style={{
+                  "padding-left": `${depth() * 14 + 6}px`,
+                  background: isMenuTarget() ? "var(--glass-pill-hover)" : undefined,
+                  "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
+                }}
+                title={node.key}
+                onMouseDown={preventContextMenuSelection}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  window.getSelection()?.removeAllRanges();
+                  setFileMenu(null);
+                  setFolderMenu({
+                    folder: node,
+                    section: p.section,
+                    x: e.clientX,
+                    y: e.clientY,
+                  });
+                }}
+                onClick={() => toggleFolderCollapsed(p.section, node.key)}
+              >
+                <ChevronRight
+                  size={12}
+                  class={`chevron-rot shrink-0 opacity-60 ${collapsed() ? "" : "open"}`}
+                />
+                <Show
+                  when={collapsed()}
+                  fallback={<FolderOpen size={12.5} class="shrink-0 opacity-70" style={{ color: "var(--accent)" }} />}
+                >
+                  <Folder size={12.5} class="shrink-0 opacity-70" style={{ color: "var(--accent)" }} />
+                </Show>
+                <span class="truncate flex-1 font-medium text-[var(--text-secondary)]">
+                  {node.name}
+                </span>
+                <span class="shrink-0 font-mono text-[10px] text-[var(--text-muted)] group-hover:hidden">
+                  {node.entries.length}
+                </span>
+                <div class="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                  <Show when={p.section === "unstaged"}>
+                    <button
+                      class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                      title={t("stageFolder")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleStageFolder(node);
+                      }}
+                    >
+                      <Plus size={12} />
+                    </button>
+                    <button
+                      class="rounded p-0.5 text-[var(--danger)] hover:bg-black/10 dark:hover:bg-white/10"
+                      title={t("discardFolder")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDiscardFolder(node);
+                      }}
+                    >
+                      <Undo2 size={12} />
+                    </button>
+                  </Show>
+                  <Show when={p.section === "staged"}>
+                    <button
+                      class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                      title={t("unstageFolder")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleUnstageFolder(node);
+                      }}
+                    >
+                      <Minus size={12} />
+                    </button>
+                  </Show>
+                </div>
+              </div>
+              <Show when={!collapsed()}>
+                <TreeNodes
+                  nodes={node.children}
+                  section={p.section}
+                  staged={p.staged}
+                  depth={depth() + 1}
+                />
+              </Show>
+            </div>
+          );
+        }}
+      </For>
+    );
+  };
+
   const totalCount = () => {
     const s = repoStatus();
     if (!s) return 0;
@@ -452,10 +767,87 @@ export function ChangesView() {
         }}
       >
         <div class="glass-content flex flex-1 min-h-[120px] flex-col overflow-hidden rounded-xl p-2">
+          {/* Filter + Flat/Tree View Toolbar */}
+          <Show when={totalCount() > 0}>
+            <div class="mb-2 flex shrink-0 items-center gap-1">
+              <div class="relative flex flex-1 min-w-0 items-center">
+                <Search size={12} class="pointer-events-none absolute left-2 opacity-50" />
+                <input
+                  class={`glass-input w-full !py-0.5 !pl-6.5 text-[11.5px] ${
+                    fileFilter() ? "!pr-6" : ""
+                  }`}
+                  placeholder={t("changesFilterPlaceholder")}
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck={false}
+                  autocorrect="off"
+                  value={fileFilter()}
+                  onInput={(e) => setFileFilter(e.currentTarget.value)}
+                />
+                <Show when={fileFilter()}>
+                  <button
+                    type="button"
+                    class="absolute right-1.5 rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                    onClick={() => setFileFilter("")}
+                  >
+                    <X size={11} />
+                  </button>
+                </Show>
+              </div>
+              <div
+                class="flex shrink-0 items-center rounded-lg p-0.5"
+                style={{
+                  background: "var(--glass-bg-subtle)",
+                  border: "1px solid var(--divider)",
+                }}
+              >
+                <button
+                  type="button"
+                  class="rounded p-1 transition-colors cursor-pointer"
+                  style={
+                    layout.changesViewMode === "flat"
+                      ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                      : { color: "var(--text-muted)" }
+                  }
+                  title={t("changesFlatView")}
+                  onClick={() => updateLayout("changesViewMode", "flat", true)}
+                >
+                  <List size={12} />
+                </button>
+                <button
+                  type="button"
+                  class="rounded p-1 transition-colors cursor-pointer"
+                  style={
+                    layout.changesViewMode === "tree"
+                      ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                      : { color: "var(--text-muted)" }
+                  }
+                  title={t("changesTreeView")}
+                  onClick={() => updateLayout("changesViewMode", "tree", true)}
+                >
+                  <FolderTree size={12} />
+                </button>
+              </div>
+              <Show when={layout.changesViewMode === "tree" && allFolderIds().length > 0}>
+                <button
+                  type="button"
+                  class="glass-btn !p-1 shrink-0"
+                  title={anyFolderExpanded() ? t("collapseAllFolders") : t("expandAllFolders")}
+                  onClick={toggleExpandCollapseAll}
+                >
+                  <Show when={anyFolderExpanded()} fallback={<ChevronsUpDown size={12} />}>
+                    <ChevronsDownUp size={12} />
+                  </Show>
+                </button>
+              </Show>
+            </div>
+          </Show>
+
           <div
             class="flex-1 overflow-y-auto space-y-3"
             onScroll={() => {
               if (fileMenu()) setFileMenu(null);
+              if (folderMenu()) setFolderMenu(null);
             }}
           >
             <Show when={totalCount() === 0}>
@@ -465,71 +857,135 @@ export function ChangesView() {
               </div>
             </Show>
 
+            <Show
+              when={
+                totalCount() > 0 &&
+                filterNeedle().length > 0 &&
+                filteredConflicted().length === 0 &&
+                filteredStaged().length === 0 &&
+                filteredUnstaged().length === 0
+              }
+            >
+              <div class="flex flex-col items-center justify-center gap-2 py-8 text-center text-[11.5px] text-[var(--text-muted)]">
+                <Search size={18} class="opacity-40" />
+                <span>{t("changesNoFilterMatch")}</span>
+                <button
+                  type="button"
+                  class="glass-btn !py-0.5 !px-2.5 text-[11px]"
+                  onClick={() => setFileFilter("")}
+                >
+                  {t("clearFilters")}
+                </button>
+              </div>
+            </Show>
+
             {/* Conflicted */}
-            <Show when={(repoStatus()?.conflicted.length ?? 0) > 0}>
+            <Show when={filteredConflicted().length > 0}>
               <div>
                 <div class="mb-1 flex items-center justify-between px-1 text-[11px] font-semibold" style={{ color: "var(--danger)" }}>
                   <span class="flex items-center gap-1">
                     <AlertTriangle size={12} />
-                    {t("conflicted")} ({repoStatus()?.conflicted.length})
+                    {t("conflicted")} ({filteredConflicted().length}
+                    <Show when={filterNeedle()}>/{repoStatus()?.conflicted.length}</Show>)
                   </span>
                 </div>
-                <For each={repoStatus()?.conflicted}>
-                  {(entry) => <FileRow entry={entry} staged={false} />}
-                </For>
+                <Show
+                  when={layout.changesViewMode === "tree"}
+                  fallback={
+                    <For each={filteredConflicted()}>
+                      {(entry) => <FileRow entry={entry} staged={false} />}
+                    </For>
+                  }
+                >
+                  <TreeNodes nodes={conflictedTree()} section="conflicted" staged={false} />
+                </Show>
               </div>
             </Show>
 
             {/* Staged */}
-            <Show when={(repoStatus()?.staged.length ?? 0) > 0}>
+            <Show when={filteredStaged().length > 0}>
               <div>
                 <div class="mb-1 flex items-center justify-between px-1 text-[11px] font-semibold text-[var(--text-secondary)]">
                   <span>
-                    {t("staged")} ({repoStatus()?.staged.length})
+                    {t("staged")} ({filteredStaged().length}
+                    <Show when={filterNeedle()}>/{repoStatus()?.staged.length}</Show>)
                   </span>
                   <button
                     class="text-[10.5px] text-[var(--accent)] hover:underline cursor-pointer"
                     onClick={async () => {
                       const rp = activeRepoPath();
                       if (!rp) return;
-                      await ipc.unstageAll(rp).catch(handleError);
+                      if (filterNeedle()) {
+                        await ipc
+                          .unstageFiles(
+                            rp,
+                            filteredStaged().map((e) => e.path)
+                          )
+                          .catch(handleError);
+                      } else {
+                        await ipc.unstageAll(rp).catch(handleError);
+                      }
                       await refreshAllActiveRepo();
                     }}
                   >
                     {t("unstageAll")}
                   </button>
                 </div>
-                <For each={repoStatus()?.staged}>
-                  {(entry) => <FileRow entry={entry} staged={true} />}
-                </For>
+                <Show
+                  when={layout.changesViewMode === "tree"}
+                  fallback={
+                    <For each={filteredStaged()}>
+                      {(entry) => <FileRow entry={entry} staged={true} />}
+                    </For>
+                  }
+                >
+                  <TreeNodes nodes={stagedTree()} section="staged" staged={true} />
+                </Show>
               </div>
             </Show>
 
             {/* Unstaged & Untracked */}
-            <Show when={(repoStatus()?.unstaged.length ?? 0) + (repoStatus()?.untracked.length ?? 0) > 0}>
+            <Show when={filteredUnstaged().length > 0}>
               <div>
                 <div class="mb-1 flex items-center justify-between px-1 text-[11px] font-semibold text-[var(--text-secondary)]">
                   <span>
-                    {t("unstaged")} ({(repoStatus()?.unstaged.length ?? 0) + (repoStatus()?.untracked.length ?? 0)})
+                    {t("unstaged")} ({filteredUnstaged().length}
+                    <Show when={filterNeedle()}>
+                      /{(repoStatus()?.unstaged.length ?? 0) + (repoStatus()?.untracked.length ?? 0)}
+                    </Show>
+                    )
                   </span>
                   <button
                     class="text-[10.5px] text-[var(--accent)] hover:underline cursor-pointer"
                     onClick={async () => {
                       const rp = activeRepoPath();
                       if (!rp) return;
-                      await ipc.stageAll(rp).catch(handleError);
+                      if (filterNeedle()) {
+                        await ipc
+                          .stageFiles(
+                            rp,
+                            filteredUnstaged().map((e) => e.path)
+                          )
+                          .catch(handleError);
+                      } else {
+                        await ipc.stageAll(rp).catch(handleError);
+                      }
                       await refreshAllActiveRepo();
                     }}
                   >
                     {t("stageAll")}
                   </button>
                 </div>
-                <For each={repoStatus()?.unstaged}>
-                  {(entry) => <FileRow entry={entry} staged={false} />}
-                </For>
-                <For each={repoStatus()?.untracked}>
-                  {(entry) => <FileRow entry={entry} staged={false} />}
-                </For>
+                <Show
+                  when={layout.changesViewMode === "tree"}
+                  fallback={
+                    <For each={filteredUnstaged()}>
+                      {(entry) => <FileRow entry={entry} staged={false} />}
+                    </For>
+                  }
+                >
+                  <TreeNodes nodes={unstagedTree()} section="unstaged" staged={false} />
+                </Show>
               </div>
             </Show>
           </div>
@@ -674,6 +1130,22 @@ export function ChangesView() {
         }
         items={buildFileMenuItems()}
         onClose={() => setFileMenu(null)}
+      />
+
+      <ContextMenu
+        open={folderMenu() !== null}
+        x={folderMenu()?.x ?? 0}
+        y={folderMenu()?.y ?? 0}
+        header={
+          folderMenu()
+            ? {
+                badge: `${folderMenu()!.folder.entries.length}`,
+                title: folderMenu()!.folder.key,
+              }
+            : undefined
+        }
+        items={buildFolderMenuItems()}
+        onClose={() => setFolderMenu(null)}
       />
     </div>
   );

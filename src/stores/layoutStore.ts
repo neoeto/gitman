@@ -4,6 +4,7 @@ export interface LayoutState {
   sidebarWidth: number;
   changesLeftWidth: number;
   changesComposerHeight: number;
+  changesViewMode: "flat" | "tree";
   historyDetailRatio: number;
   historyMetaWidth: number;
   historyCommitInfoHeight: number | null;
@@ -29,6 +30,7 @@ export const DEFAULT_LAYOUT: LayoutState = {
   sidebarWidth: 260,
   changesLeftWidth: 320,
   changesComposerHeight: 196,
+  changesViewMode: "tree",
   historyDetailRatio: 0.42,
   historyMetaWidth: 330,
   historyCommitInfoHeight: null,
@@ -89,6 +91,11 @@ function sanitizeLayout(raw: unknown): LayoutState {
         )
       : null;
 
+  const changesViewMode: "flat" | "tree" =
+    obj.changesViewMode === "flat" || obj.changesViewMode === "tree"
+      ? obj.changesViewMode
+      : DEFAULT_LAYOUT.changesViewMode;
+
   return {
     sidebarWidth: numOr("sidebarWidth", DEFAULT_LAYOUT.sidebarWidth),
     changesLeftWidth: numOr("changesLeftWidth", DEFAULT_LAYOUT.changesLeftWidth),
@@ -96,6 +103,7 @@ function sanitizeLayout(raw: unknown): LayoutState {
       "changesComposerHeight",
       DEFAULT_LAYOUT.changesComposerHeight
     ),
+    changesViewMode,
     historyDetailRatio: numOr(
       "historyDetailRatio",
       DEFAULT_LAYOUT.historyDetailRatio
@@ -133,6 +141,7 @@ export function persistLayout() {
       sidebarWidth: layout.sidebarWidth,
       changesLeftWidth: layout.changesLeftWidth,
       changesComposerHeight: layout.changesComposerHeight,
+      changesViewMode: layout.changesViewMode,
       historyDetailRatio: layout.historyDetailRatio,
       historyMetaWidth: layout.historyMetaWidth,
       historyCommitInfoHeight: layout.historyCommitInfoHeight,
