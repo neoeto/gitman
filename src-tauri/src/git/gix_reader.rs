@@ -1,5 +1,6 @@
 use crate::error::{AppError, AppResult};
 use crate::git::graph::{GraphLayout, GraphRow, RawCommit, RefBadge};
+use crate::git::parse::{merge_compare_files, parse_unified_diff, CompareFileChange, ParsedDiff};
 use crate::git::runner::GitRunner;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -413,6 +414,219 @@ pub async fn get_commit_detail(
         body: f.get(8).copied().unwrap_or("").trim().to_string(),
         files,
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitSummary {
+    pub oid: String,
+    pub short_oid: String,
+    pub author_name: String,
+    pub author_time: i64,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitComparison {
+    pub base: CommitSummary,
+    pub target: CommitSummary,
+    pub mode: String, // "two-dot" | "three-dot"
+    pub behind_count: usize,
+    pub ahead_count: usize,
+    pub total_additions: usize,
+    pub total_deletions: usize,
+    pub files: Vec<CompareFileChange>,
+}
+
+fn validate_rev_input(rev: &str) -> AppResult<&str> {
+    let trimmed = rev.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("Revision cannot be empty".into()));
+    }
+    if trimmed.starts_with('-')
+        || trimmed.contains("..")
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(AppError::InvalidInput(format!(
+            "Invalid revision expression: '{trimmed}'"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn normalize_compare_mode(mode: Option<&str>) -> AppResult<&'static str> {
+    match mode.unwrap_or("two-dot") {
+        "two-dot" => Ok("two-dot"),
+        "three-dot" => Ok("three-dot"),
+        other => Err(AppError::InvalidInput(format!(
+            "Unsupported compare mode: '{other}'"
+        ))),
+    }
+}
+
+async fn resolve_commit_summary(
+    runner: &GitRunner,
+    repo_path: &Path,
+    rev: &str,
+) -> AppResult<CommitSummary> {
+    let valid = validate_rev_input(rev)?;
+    let target_spec = format!("{valid}^{{commit}}");
+    let out = runner
+        .run_args(
+            repo_path,
+            vec![
+                "show".into(),
+                "--no-patch".into(),
+                "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s".into(),
+                target_spec,
+            ],
+        )
+        .await?;
+    let s = out.stdout_str();
+    let f: Vec<&str> = s.trim_end_matches('\n').split('\x1f').collect();
+    if f.len() < 5 {
+        return Err(AppError::Repo(format!("Cannot resolve commit '{valid}'")));
+    }
+    Ok(CommitSummary {
+        oid: f[0].to_string(),
+        short_oid: f[1].to_string(),
+        author_name: f[2].to_string(),
+        author_time: f[3].parse().unwrap_or(0),
+        summary: f[4].to_string(),
+    })
+}
+
+pub async fn compare_commits(
+    runner: &GitRunner,
+    repo_path: &Path,
+    base_rev: &str,
+    target_rev: &str,
+    mode: Option<&str>,
+) -> AppResult<CommitComparison> {
+    let mode_str = normalize_compare_mode(mode)?;
+    let (base, target) = tokio::try_join!(
+        resolve_commit_summary(runner, repo_path, base_rev),
+        resolve_commit_summary(runner, repo_path, target_rev)
+    )?;
+
+    if base.oid == target.oid {
+        return Ok(CommitComparison {
+            base,
+            target,
+            mode: mode_str.to_string(),
+            behind_count: 0,
+            ahead_count: 0,
+            total_additions: 0,
+            total_deletions: 0,
+            files: Vec::new(),
+        });
+    }
+
+    let range_args: Vec<String> = if mode_str == "three-dot" {
+        vec![format!("{}...{}", base.oid, target.oid)]
+    } else {
+        vec![base.oid.clone(), target.oid.clone()]
+    };
+
+    let mut ns_args = vec![
+        "diff".into(),
+        "--name-status".into(),
+        "-M".into(),
+        "-z".into(),
+    ];
+    ns_args.extend(range_args.iter().cloned());
+
+    let mut num_args = vec![
+        "diff".into(),
+        "--numstat".into(),
+        "-M".into(),
+        "-z".into(),
+    ];
+    num_args.extend(range_args.iter().cloned());
+
+    let count_args = vec![
+        "rev-list".into(),
+        "--left-right".into(),
+        "--count".into(),
+        format!("{}...{}", base.oid, target.oid),
+    ];
+
+    let (ns_res, num_res, count_res) = tokio::join!(
+        runner.run_args(repo_path, ns_args),
+        runner.run_args(repo_path, num_args),
+        runner.run_args(repo_path, count_args)
+    );
+
+    let ns_out = ns_res?;
+    let num_out = num_res?;
+
+    let (behind_count, ahead_count) = match count_res {
+        Ok(out) => {
+            let text = out.stdout_str();
+            let mut parts = text.split_whitespace();
+            let left = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            let right = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            (left, right)
+        }
+        Err(_) => (0, 0),
+    };
+
+    let files = merge_compare_files(&ns_out.stdout, &num_out.stdout);
+    let total_additions = files.iter().map(|f| f.additions).sum();
+    let total_deletions = files.iter().map(|f| f.deletions).sum();
+
+    Ok(CommitComparison {
+        base,
+        target,
+        mode: mode_str.to_string(),
+        behind_count,
+        ahead_count,
+        total_additions,
+        total_deletions,
+        files,
+    })
+}
+
+pub async fn get_compare_file_diff(
+    runner: &GitRunner,
+    repo_path: &Path,
+    base_oid: &str,
+    target_oid: &str,
+    file_path: &str,
+    orig_path: Option<&str>,
+    mode: Option<&str>,
+    ignore_whitespace: bool,
+    context_lines: u32,
+) -> AppResult<ParsedDiff> {
+    let base = validate_rev_input(base_oid)?;
+    let target = validate_rev_input(target_oid)?;
+    let mode_str = normalize_compare_mode(mode)?;
+
+    let mut args = vec![
+        "diff".into(),
+        "-M".into(),
+        format!("-U{context_lines}"),
+    ];
+    if ignore_whitespace {
+        args.push("-w".into());
+    }
+    if mode_str == "three-dot" {
+        args.push(format!("{base}...{target}"));
+    } else {
+        args.push(base.to_string());
+        args.push(target.to_string());
+    }
+    args.push("--".into());
+    if let Some(orig) = orig_path {
+        if !orig.is_empty() && orig != file_path {
+            args.push(orig.to_string());
+        }
+    }
+    args.push(file_path.to_string());
+
+    let out = runner.run_args(repo_path, args).await?;
+    Ok(parse_unified_diff(file_path, &out.stdout_str()))
 }
 
 #[derive(Debug, Clone, Serialize)]

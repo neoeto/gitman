@@ -6,6 +6,7 @@ import {
   FolderGit2,
   FolderPlus,
   GitBranch,
+  GitCompareArrows,
   GitMerge,
   Globe,
   Layers,
@@ -27,6 +28,7 @@ import {
   busyTask,
   handleError,
   notify,
+  openCommitCompare,
   openPathAsTab,
   prefs,
   refreshAllActiveRepo,
@@ -341,6 +343,16 @@ export function Sidebar() {
                       <Show when={!r.isHead}>
                         <div class="hidden group-hover:flex items-center gap-0.5">
                           <button
+                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--accent)]"
+                            title={t("compareWithHead")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCommitCompare("HEAD", r.name);
+                            }}
+                          >
+                            <GitCompareArrows size={11} />
+                          </button>
+                          <button
                             class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
                             title={`Merge ${r.name}`}
                             onClick={(e) => {
@@ -392,12 +404,22 @@ export function Sidebar() {
                 <For each={remoteRefs()}>
                   {(r) => (
                     <div
-                      class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
                       onDblClick={() => void handleCheckout(r)}
                       title="Double-click to track & checkout"
                     >
                       <Globe size={12} class="shrink-0 opacity-65" />
                       <span class="truncate flex-1">{r.name}</span>
+                      <button
+                        class="hidden group-hover:inline rounded p-0.5 text-[var(--accent)] hover:bg-black/10 dark:hover:bg-white/10"
+                        title={t("compareWithHead")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openCommitCompare("HEAD", r.name);
+                        }}
+                      >
+                        <GitCompareArrows size={11} />
+                      </button>
                     </div>
                   )}
                 </For>
@@ -450,6 +472,16 @@ export function Sidebar() {
                     <div class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] hover:bg-black/5 dark:hover:bg-white/5">
                       <Tag size={12} class="shrink-0 opacity-70" style={{ color: "var(--warning)" }} />
                       <span class="truncate flex-1">{r.name}</span>
+                      <button
+                        class="hidden group-hover:inline rounded p-0.5 text-[var(--accent)] hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                        title={t("compareWithHead")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openCommitCompare("HEAD", r.name);
+                        }}
+                      >
+                        <GitCompareArrows size={11} />
+                      </button>
                       <button
                         class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10"
                         onClick={async () => {

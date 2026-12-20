@@ -20,6 +20,7 @@ interface HunkDiffViewerProps {
   diff: ParsedDiff | null;
   interactive?: boolean;
   staged?: boolean;
+  blameRev?: string | null;
   onHunkAction?: (
     hunkIndex: number,
     lineIndices: number[],
@@ -145,7 +146,9 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                 </button>
                 <button
                   class="glass-btn !py-0.5 !px-2 text-[11px]"
-                  onClick={() => setBlameTarget({ filePath: d().filePath })}
+                  onClick={() =>
+                    setBlameTarget({ filePath: d().filePath, rev: props.blameRev ?? null })
+                  }
                   title={t("blame")}
                 >
                   <History size={11} />

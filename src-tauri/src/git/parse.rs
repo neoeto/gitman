@@ -666,6 +666,107 @@ pub fn build_partial_patch(
     Some(out)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareFileChange {
+    pub status: String,
+    pub path: String,
+    pub orig_path: Option<String>,
+    pub additions: usize,
+    pub deletions: usize,
+    pub is_binary: bool,
+}
+
+/// Strictly parse `git diff --name-status -M -z` output.
+pub fn parse_name_status_z(raw: &[u8]) -> Vec<(String, String, Option<String>)> {
+    let tokens: Vec<&[u8]> = raw.split(|b| *b == 0).filter(|s| !s.is_empty()).collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let code = String::from_utf8_lossy(tokens[i]).to_string();
+        i += 1;
+        if code.starts_with('R') || code.starts_with('C') {
+            let orig = tokens.get(i).map(|b| String::from_utf8_lossy(b).to_string());
+            let path = tokens
+                .get(i + 1)
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .unwrap_or_default();
+            i += 2;
+            let status = code.chars().next().unwrap_or('R').to_string();
+            out.push((status, path, orig));
+        } else if let Some(p) = tokens.get(i) {
+            i += 1;
+            let status = code.chars().next().map(|c| c.to_string()).unwrap_or(code);
+            out.push((status, String::from_utf8_lossy(p).to_string(), None));
+        }
+    }
+    out
+}
+
+/// Strictly parse `git diff --numstat -M -z` output.
+/// Returns map keyed by `(orig_path, path)` -> `(additions, deletions, is_binary)`.
+pub fn parse_numstat_z(
+    raw: &[u8],
+) -> std::collections::HashMap<(Option<String>, String), (usize, usize, bool)> {
+    let mut map = std::collections::HashMap::new();
+    let tokens: Vec<&[u8]> = raw.split(|b| *b == 0).collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        if tokens[i].is_empty() {
+            i += 1;
+            continue;
+        }
+        let rec = String::from_utf8_lossy(tokens[i]);
+        i += 1;
+        let parts: Vec<&str> = rec.splitn(3, '\t').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let is_binary = parts[0] == "-" && parts[1] == "-";
+        let additions = if is_binary { 0 } else { parts[0].parse().unwrap_or(0) };
+        let deletions = if is_binary { 0 } else { parts[1].parse().unwrap_or(0) };
+        if parts[2].is_empty() {
+            // Rename/copy entry in --numstat -z: "<add>\t<del>\t\0<orig>\0<new>\0"
+            let orig = tokens.get(i).map(|b| String::from_utf8_lossy(b).to_string());
+            let path = tokens
+                .get(i + 1)
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .unwrap_or_default();
+            i += 2;
+            if !path.is_empty() {
+                map.insert((orig, path), (additions, deletions, is_binary));
+            }
+        } else {
+            let path = parts[2].to_string();
+            map.insert((None, path), (additions, deletions, is_binary));
+        }
+    }
+    map
+}
+
+pub fn merge_compare_files(name_status_raw: &[u8], numstat_raw: &[u8]) -> Vec<CompareFileChange> {
+    let statuses = parse_name_status_z(name_status_raw);
+    let numstats = parse_numstat_z(numstat_raw);
+    statuses
+        .into_iter()
+        .map(|(status, path, orig_path)| {
+            let stats = numstats
+                .get(&(orig_path.clone(), path.clone()))
+                .or_else(|| numstats.get(&(None, path.clone())))
+                .copied()
+                .unwrap_or((0, 0, false));
+            CompareFileChange {
+                status,
+                path,
+                orig_path,
+                additions: stats.0,
+                deletions: stats.1,
+                is_binary: stats.2,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -709,5 +810,35 @@ mod tests {
         assert!(patch.contains(" line2\n"));
         assert!(patch.contains("+line3-new\n"));
         assert!(!patch.contains("+line2-mod"));
+    }
+
+    #[test]
+    fn parses_compare_name_status_and_numstat_with_renames_unicode_binary() {
+        let ns = b"M\0src/\xe4\xb8\xad\xe6\x96\x87 file.ts\0R095\0old/name.rs\0new/name.rs\0A\0assets/logo.png\0D\0obsolete.txt\0";
+        let num = b"12\t4\tsrc/\xe4\xb8\xad\xe6\x96\x87 file.ts\03\t1\t\0old/name.rs\0new/name.rs\0-\t-\tassets/logo.png\00\t20\tobsolete.txt\0";
+        let files = merge_compare_files(ns, num);
+        assert_eq!(files.len(), 4);
+
+        assert_eq!(files[0].status, "M");
+        assert_eq!(files[0].path, "src/中文 file.ts");
+        assert_eq!(files[0].additions, 12);
+        assert_eq!(files[0].deletions, 4);
+        assert!(!files[0].is_binary);
+
+        assert_eq!(files[1].status, "R");
+        assert_eq!(files[1].orig_path.as_deref(), Some("old/name.rs"));
+        assert_eq!(files[1].path, "new/name.rs");
+        assert_eq!(files[1].additions, 3);
+        assert_eq!(files[1].deletions, 1);
+
+        assert_eq!(files[2].status, "A");
+        assert_eq!(files[2].path, "assets/logo.png");
+        assert!(files[2].is_binary);
+        assert_eq!(files[2].additions, 0);
+        assert_eq!(files[2].deletions, 0);
+
+        assert_eq!(files[3].status, "D");
+        assert_eq!(files[3].path, "obsolete.txt");
+        assert_eq!(files[3].deletions, 20);
     }
 }

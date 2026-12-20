@@ -1,7 +1,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   BlameLine,
+  CommitComparison,
   CommitDetail,
+  CompareMode,
   ConflictContent,
   GitEnvInfo,
   GraphRow,
@@ -151,6 +153,38 @@ export const ipc = {
     invoke<HistoryPage>("get_history_page", { repoPath, query }),
   getCommitInfo: (repoPath: string, oid: string) =>
     invoke<CommitDetail>("get_commit_info", { repoPath, oid }),
+  compareCommits: (
+    repoPath: string,
+    baseRev: string,
+    targetRev: string,
+    mode: CompareMode = "two-dot"
+  ) =>
+    invoke<CommitComparison>("compare_commits", {
+      repoPath,
+      baseRev,
+      targetRev,
+      mode,
+    }),
+  getCompareFileDiff: (
+    repoPath: string,
+    baseOid: string,
+    targetOid: string,
+    filePath: string,
+    origPath: string | null,
+    mode: CompareMode,
+    ignoreWhitespace: boolean,
+    contextLines = 3
+  ) =>
+    invoke<ParsedDiff>("get_compare_file_diff", {
+      repoPath,
+      baseOid,
+      targetOid,
+      filePath,
+      origPath,
+      mode,
+      ignoreWhitespace,
+      contextLines,
+    }),
   getBlame: (repoPath: string, filePath: string, rev?: string | null) =>
     invoke<BlameLine[]>("get_blame", { repoPath, filePath, rev: rev ?? null }),
   readFileContent: (repoPath: string, filePath: string, rev?: string | null) =>

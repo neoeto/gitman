@@ -92,9 +92,21 @@ export const [addWtModalOpen, setAddWtModalOpen] = createSignal(false);
 export const [remotesModal, setRemotesModal] = createSignal<RemotesModalState>(null);
 export const [rebaseModalOnto, setRebaseModalOnto] = createSignal<string | null>(null);
 export const [blameTarget, setBlameTarget] = createSignal<{ filePath: string; rev?: string | null } | null>(null);
+export interface CompareRequest {
+  seq: number;
+  baseRev?: string;
+  targetRev?: string;
+}
+export const [compareRequest, setCompareRequest] = createSignal<CompareRequest | null>(null);
 export const [activeConflictFile, setActiveConflictFile] = createSignal<string | null>(null);
 export const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
 export const [conflictMaximized, setConflictMaximized] = createSignal(false);
+
+let compareReqSeq = 1;
+export function openCommitCompare(baseRev?: string, targetRev?: string) {
+  setCompareRequest({ seq: compareReqSeq++, baseRev, targetRev });
+  setActiveView("history");
+}
 
 let toastSeq = 1;
 export function notify(

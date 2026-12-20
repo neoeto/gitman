@@ -60,6 +60,8 @@ pub fn run() {
             // History & blame
             commands::history::get_history_page,
             commands::history::get_commit_info,
+            commands::history::compare_commits,
+            commands::history::get_compare_file_diff,
             commands::history::get_blame,
             commands::history::read_file_content,
             // Refs, remotes, stash

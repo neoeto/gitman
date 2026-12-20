@@ -3,6 +3,7 @@ import { Command, FolderGit2, Layers, Settings, Sparkles } from "lucide-solid";
 import {
   activeRepoPath,
   notify,
+  openCommitCompare,
   openPathAsTab,
   paletteOpen,
   repos,
@@ -35,6 +36,12 @@ export function CommandPalette() {
       { id: "a-wt", label: "Worktree: Create New Worktree", group: "Action", run: () => setAddWtModalOpen(true) },
       ...(activeRepoPath()
         ? [
+            {
+              id: "a-compare-commits",
+              label: `History: ${t("compareCommits")}`,
+              group: "Action",
+              run: () => openCommitCompare(),
+            },
             {
               id: "a-remotes",
               label: `Remotes: ${t("manageRemotes")}`,

@@ -1,9 +1,11 @@
 use crate::error::AppResult;
 use crate::git::gix_reader::{
-    get_commit_detail, get_file_blame, load_history_page, BlameLine, CommitDetail, HistoryPage,
-    HistoryQuery,
+    compare_commits as compare_commits_impl, get_commit_detail,
+    get_compare_file_diff as get_compare_file_diff_impl, get_file_blame, load_history_page,
+    BlameLine, CommitComparison, CommitDetail, HistoryPage, HistoryQuery,
 };
 use crate::git::ops_worktree::list_worktrees;
+use crate::git::parse::ParsedDiff;
 use crate::state::AppState;
 use std::collections::HashMap;
 use std::path::Path;
@@ -42,6 +44,52 @@ pub async fn get_commit_info(
 ) -> AppResult<CommitDetail> {
     let runner = state.runner()?;
     get_commit_detail(&runner, Path::new(&repo_path), &oid).await
+}
+
+#[tauri::command]
+pub async fn compare_commits(
+    state: State<'_, AppState>,
+    repo_path: String,
+    base_rev: String,
+    target_rev: String,
+    mode: Option<String>,
+) -> AppResult<CommitComparison> {
+    let runner = state.runner()?;
+    compare_commits_impl(
+        &runner,
+        Path::new(&repo_path),
+        &base_rev,
+        &target_rev,
+        mode.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_compare_file_diff(
+    state: State<'_, AppState>,
+    repo_path: String,
+    base_oid: String,
+    target_oid: String,
+    file_path: String,
+    orig_path: Option<String>,
+    mode: Option<String>,
+    ignore_whitespace: bool,
+    context_lines: u32,
+) -> AppResult<ParsedDiff> {
+    let runner = state.runner()?;
+    get_compare_file_diff_impl(
+        &runner,
+        Path::new(&repo_path),
+        &base_oid,
+        &target_oid,
+        &file_path,
+        orig_path.as_deref(),
+        mode.as_deref(),
+        ignore_whitespace,
+        context_lines,
+    )
+    .await
 }
 
 #[tauri::command]

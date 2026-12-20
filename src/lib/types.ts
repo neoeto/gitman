@@ -232,6 +232,36 @@ export interface CommitDetail {
   files: CommitFileChange[];
 }
 
+export type CompareMode = "two-dot" | "three-dot";
+
+export interface CommitSummary {
+  oid: string;
+  shortOid: string;
+  authorName: string;
+  authorTime: number;
+  summary: string;
+}
+
+export interface CompareFileChange {
+  status: string;
+  path: string;
+  origPath: string | null;
+  additions: number;
+  deletions: number;
+  isBinary: boolean;
+}
+
+export interface CommitComparison {
+  base: CommitSummary;
+  target: CommitSummary;
+  mode: CompareMode;
+  behindCount: number;
+  aheadCount: number;
+  totalAdditions: number;
+  totalDeletions: number;
+  files: CompareFileChange[];
+}
+
 export interface BlameLine {
   lineNo: number;
   oid: string;
