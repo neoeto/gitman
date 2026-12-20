@@ -698,3 +698,120 @@ async fn squash_drop_and_patch_roundtrip() {
     let _ = std::fs::remove_file(&patch_file);
     let _ = std::fs::remove_dir_all(&repo);
 }
+
+#[tokio::test]
+async fn history_pickaxe_and_diff_regex_search() {
+    let repo = temp_repo_dir("pickaxe");
+    let runner = init_repo_with_commit(&repo).await;
+
+    // Commit 1: introduces calc_total
+    std::fs::write(
+        repo.join("math.rs"),
+        "pub fn calc_total(a: i32) -> i32 { a }\n",
+    )
+    .unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "add helper", false, false, true)
+        .await
+        .unwrap();
+
+    // Commit 2: modifies line containing calc_total (occurrence count remains 1)
+    std::fs::write(
+        repo.join("math.rs"),
+        "pub fn calc_total(a: i32, b: i32) -> i32 { a + b }\n",
+    )
+    .unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "extend helper signature", false, false, true)
+        .await
+        .unwrap();
+
+    // Commit 3: removes calc_total completely
+    std::fs::write(
+        repo.join("math.rs"),
+        "pub fn sum_values(a: i32, b: i32) -> i32 { a + b }\n",
+    )
+    .unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "rename helper", false, false, true)
+        .await
+        .unwrap();
+
+    // 1. Pickaxe (-S): finds commit 1 (added) and commit 3 (removed), NOT commit 2 (same count)
+    let pickaxe = load_history_page(
+        &runner,
+        &repo,
+        &HistoryQuery {
+            limit: 50,
+            skip: 0,
+            scope: Some("all".into()),
+            search: Some("calc_total".into()),
+            search_mode: Some("pickaxe".into()),
+            ..Default::default()
+        },
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
+    let p_summaries: Vec<&str> = pickaxe.rows.iter().map(|r| r.summary.as_str()).collect();
+    assert_eq!(p_summaries.len(), 2);
+    assert!(p_summaries.contains(&"add helper"));
+    assert!(p_summaries.contains(&"rename helper"));
+    assert!(!p_summaries.contains(&"extend helper signature"));
+
+    // 2. Diff regex (-G): finds all 3 commits where diff lines match calc_total
+    let diff_search = load_history_page(
+        &runner,
+        &repo,
+        &HistoryQuery {
+            limit: 50,
+            skip: 0,
+            scope: Some("all".into()),
+            search: Some("calc_total\\(".into()),
+            search_mode: Some("diff".into()),
+            ..Default::default()
+        },
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(diff_search.rows.len(), 3);
+
+    // 3. Message mode (--grep): matches commit message only
+    let msg_search = load_history_page(
+        &runner,
+        &repo,
+        &HistoryQuery {
+            limit: 50,
+            skip: 0,
+            scope: Some("all".into()),
+            search: Some("signature".into()),
+            search_mode: Some("message".into()),
+            ..Default::default()
+        },
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(msg_search.rows.len(), 1);
+    assert_eq!(msg_search.rows[0].summary, "extend helper signature");
+
+    // 4. Invalid search_mode rejected
+    assert!(load_history_page(
+        &runner,
+        &repo,
+        &HistoryQuery {
+            limit: 10,
+            skip: 0,
+            scope: Some("all".into()),
+            search: Some("calc".into()),
+            search_mode: Some("invalid".into()),
+            ..Default::default()
+        },
+        &HashMap::new(),
+    )
+    .await
+    .is_err());
+
+    let _ = std::fs::remove_dir_all(&repo);
+}

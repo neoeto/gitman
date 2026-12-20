@@ -45,6 +45,8 @@ pub struct HistoryQuery {
     /// "all" | "head" | specific branch/ref name
     pub scope: Option<String>,
     pub search: Option<String>,
+    /// "message" (default, --grep) | "pickaxe" (-S) | "diff" (-G)
+    pub search_mode: Option<String>,
     pub author: Option<String>,
     pub file_path: Option<String>,
 }
@@ -255,7 +257,22 @@ async fn read_commits_cli(
         let trimmed = s.trim();
         if !trimmed.is_empty() {
             args.push("-i".into());
-            args.push(format!("--grep={trimmed}"));
+            match query.search_mode.as_deref().unwrap_or("message") {
+                "pickaxe" => {
+                    args.push(format!("-S{trimmed}"));
+                }
+                "diff" => {
+                    args.push(format!("-G{trimmed}"));
+                }
+                "message" => {
+                    args.push(format!("--grep={trimmed}"));
+                }
+                other => {
+                    return Err(AppError::InvalidInput(format!(
+                        "Unsupported history search mode: '{other}'"
+                    )));
+                }
+            }
         }
     }
     if let Some(ref a) = query.author {

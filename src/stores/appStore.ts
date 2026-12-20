@@ -6,6 +6,7 @@ import type {
   AppErrorPayload,
   GitEnvInfo,
   GraphRow,
+  HistorySearchMode,
   ImportedBackgroundImage,
   MainView,
   OperationState,
@@ -71,6 +72,9 @@ export const [historyRows, setHistoryRows] = createSignal<GraphRow[]>([]);
 export const [historyHasMore, setHistoryHasMore] = createSignal(false);
 export const [historyScope, setHistoryScope] = createSignal<string>("all");
 export const [historySearch, setHistorySearch] = createSignal<string>("");
+export const [historySearchMode, setHistorySearchMode] =
+  createSignal<HistorySearchMode>("message");
+export const [historyLoading, setHistoryLoading] = createSignal(false);
 export const [historyAuthor, setHistoryAuthor] = createSignal<string>("");
 export const [historyFileFilter, setHistoryFileFilter] = createSignal<string>("");
 export const [reflogEntries, setReflogEntries] = createSignal<ReflogEntry[]>([]);
@@ -408,9 +412,13 @@ export async function refreshWorktrees(path?: string) {
   }
 }
 
+let historyLoadSeq = 0;
+
 export async function loadHistory(reset = true) {
   const p = activeRepoPath();
   if (!p) return;
+  const seq = ++historyLoadSeq;
+  setHistoryLoading(true);
   try {
     const skip = reset ? 0 : historyRows().length;
     const page = await ipc.getHistoryPage(p, {
@@ -418,9 +426,11 @@ export async function loadHistory(reset = true) {
       skip,
       scope: historyScope(),
       search: historySearch() || null,
+      searchMode: historySearchMode(),
       author: historyAuthor() || null,
       filePath: historyFileFilter() || null,
     });
+    if (seq !== historyLoadSeq) return;
     if (reset) {
       setHistoryRows(page.rows);
     } else {
@@ -428,7 +438,13 @@ export async function loadHistory(reset = true) {
     }
     setHistoryHasMore(page.hasMore);
   } catch (err) {
-    handleError(err);
+    if (seq === historyLoadSeq) {
+      handleError(err);
+    }
+  } finally {
+    if (seq === historyLoadSeq) {
+      setHistoryLoading(false);
+    }
   }
 }
 

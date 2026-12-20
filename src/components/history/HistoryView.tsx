@@ -13,6 +13,7 @@ import {
   GitMerge,
   History,
   Layers,
+  Loader2,
   RotateCcw,
   Search,
   Trash2,
@@ -27,6 +28,7 @@ import type {
   CompareFileChange,
   CompareMode,
   GraphRow,
+  HistorySearchMode,
   ParsedDiff,
   RewordCommitResult,
   SquashCommitsResult,
@@ -39,9 +41,11 @@ import {
   historyAuthor,
   historyFileFilter,
   historyHasMore,
+  historyLoading,
   historyRows,
   historyScope,
   historySearch,
+  historySearchMode,
   loadHistory,
   notify,
   prefs,
@@ -53,6 +57,7 @@ import {
   setHistoryFileFilter,
   setHistoryScope,
   setHistorySearch,
+  setHistorySearchMode,
   setRebaseModalOnto,
   t,
 } from "@/stores/appStore";
@@ -277,11 +282,47 @@ export function HistoryView() {
     );
   };
 
-  const triggerReload = () => {
+  const triggerReload = (immediate = false) => {
     const prev = debounceTimer();
     if (prev) clearTimeout(prev);
-    setDebounceTimer(window.setTimeout(() => void loadHistory(true), 180));
+    if (immediate) {
+      setDebounceTimer(undefined);
+      void loadHistory(true);
+      return;
+    }
+    const delay = historySearchMode() === "message" ? 180 : 280;
+    setDebounceTimer(window.setTimeout(() => void loadHistory(true), delay));
   };
+
+  const hasActiveFilters = () =>
+    historySearch().trim().length > 0 ||
+    historyAuthor().trim().length > 0 ||
+    historyFileFilter().trim().length > 0;
+
+  const clearAllFilters = () => {
+    setHistorySearch("");
+    setHistoryAuthor("");
+    setHistoryFileFilter("");
+    setHistorySearchMode("message");
+    triggerReload(true);
+  };
+
+  const searchPlaceholderText = () => {
+    switch (historySearchMode()) {
+      case "pickaxe":
+        return t("searchPickaxePlaceholder");
+      case "diff":
+        return t("searchDiffPlaceholder");
+      default:
+        return t("searchPlaceholder");
+    }
+  };
+
+  const searchModes: { id: HistorySearchMode; label: () => string; hint: () => string }[] = [
+    { id: "message", label: () => t("searchModeMessage"), hint: () => t("searchModeMessageHint") },
+    { id: "pickaxe", label: () => t("searchModePickaxe"), hint: () => t("searchModePickaxeHint") },
+    { id: "diff", label: () => t("searchModeDiff"), hint: () => t("searchModeDiffHint") },
+  ];
 
   onMount(() => {
     if (historyRows().length === 0 || historyScope() !== "all") {
@@ -930,12 +971,62 @@ export function HistoryView() {
   return (
     <div class="flex h-full flex-col overflow-hidden">
       {/* Search & Filter Toolbar */}
-      <div class="glass-content mb-2 flex h-10 shrink-0 items-center gap-2 rounded-xl px-2.5">
-        <div class="relative flex flex-1 items-center">
-          <Search size={13} class="pointer-events-none absolute left-2.5 opacity-55" />
+      <div class="glass-content mb-2 flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-2">
+        {/* Search Mode Switcher: Message / Pickaxe -S / Diff Regex -G */}
+        <div
+          class="flex shrink-0 items-center rounded-lg p-0.5"
+          style={{
+            background: "var(--glass-bg-subtle)",
+            border: "1px solid var(--divider)",
+          }}
+        >
+          <For each={searchModes}>
+            {(m) => {
+              const active = () => historySearchMode() === m.id;
+              return (
+                <button
+                  type="button"
+                  class="rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer"
+                  style={
+                    active()
+                      ? {
+                          background: m.id === "message" ? "var(--accent-soft)" : "var(--purple-soft)",
+                          color: m.id === "message" ? "var(--accent)" : "var(--purple)",
+                        }
+                      : { color: "var(--text-muted)" }
+                  }
+                  title={m.hint()}
+                  onClick={() => {
+                    if (historySearchMode() === m.id) return;
+                    setHistorySearchMode(m.id);
+                    if (historySearch().trim()) {
+                      triggerReload(true);
+                    }
+                  }}
+                >
+                  {m.label()}
+                </button>
+              );
+            }}
+          </For>
+        </div>
+
+        <div class="relative flex flex-1 min-w-[140px] items-center">
+          <Show
+            when={historyLoading()}
+            fallback={<Search size={13} class="pointer-events-none absolute left-2.5 opacity-55" />}
+          >
+            <Loader2
+              size={13}
+              class="pointer-events-none absolute left-2.5 animate-spin"
+              style={{ color: "var(--accent)" }}
+            />
+          </Show>
           <input
-            class="glass-input w-full !py-1 !pl-8 text-[12px]"
-            placeholder={t("searchPlaceholder")}
+            class={`glass-input w-full !py-1 !pl-8 text-[12px] ${
+              historySearch() ? "!pr-7" : ""
+            } ${historySearchMode() !== "message" ? "font-mono" : ""}`}
+            placeholder={searchPlaceholderText()}
             autocomplete="off"
             autocapitalize="off"
             spellcheck={false}
@@ -945,10 +1036,29 @@ export function HistoryView() {
               setHistorySearch(e.currentTarget.value);
               triggerReload();
             }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                triggerReload(true);
+              }
+            }}
           />
+          <Show when={historySearch()}>
+            <button
+              type="button"
+              class="absolute right-1.5 rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+              title={t("clearFilters")}
+              onClick={() => {
+                setHistorySearch("");
+                triggerReload(true);
+              }}
+            >
+              <X size={12} />
+            </button>
+          </Show>
         </div>
         <input
-          class="glass-input w-36 !py-1 text-[12px]"
+          class="glass-input w-28 xl:w-32 !py-1 text-[12px]"
           placeholder="Author"
           autocomplete="off"
           autocapitalize="off"
@@ -961,7 +1071,7 @@ export function HistoryView() {
           }}
         />
         <input
-          class="glass-input w-40 !py-1 text-[12px]"
+          class="glass-input w-32 xl:w-36 !py-1 text-[12px]"
           placeholder="File path"
           autocomplete="off"
           autocapitalize="off"
@@ -1246,6 +1356,19 @@ export function HistoryView() {
               }}
             </For>
           </div>
+          <Show when={!historyLoading() && historyRows().length === 0 && hasActiveFilters()}>
+            <div class="flex flex-col items-center justify-center gap-2 py-12 text-[12px] text-[var(--text-muted)]">
+              <Search size={20} class="opacity-40" />
+              <span>{t("historyNoMatches")}</span>
+              <button
+                type="button"
+                class="glass-btn !py-1 !px-3 text-[11.5px]"
+                onClick={clearAllFilters}
+              >
+                {t("clearFilters")}
+              </button>
+            </div>
+          </Show>
           <Show when={historyHasMore()}>
             <div class="flex justify-center py-2">
               <button

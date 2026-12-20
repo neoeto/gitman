@@ -199,11 +199,14 @@ export interface GraphRow {
   isMerge: boolean;
 }
 
+export type HistorySearchMode = "message" | "pickaxe" | "diff";
+
 export interface HistoryQuery {
   limit: number;
   skip: number;
   scope?: string | null;
   search?: string | null;
+  searchMode?: HistorySearchMode | null;
   author?: string | null;
   filePath?: string | null;
 }
