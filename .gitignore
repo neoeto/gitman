@@ -18,6 +18,11 @@ src-tauri/WixTools/
 .env
 .env.*
 !.env.example
+certs/
+*.p12
+*.pfx
+*.pem
+*.key
 
 # Logs & temp files
 *.log

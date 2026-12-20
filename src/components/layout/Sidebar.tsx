@@ -11,7 +11,10 @@ import {
   Layers,
   Lock,
   PanelLeftClose,
+  Pencil,
   Plus,
+  RefreshCw,
+  Settings2,
   Star,
   Tag,
   Trash2,
@@ -21,18 +24,22 @@ import { ipc } from "@/lib/ipc";
 import type { RefItem } from "@/lib/types";
 import {
   activeRepoPath,
+  busyTask,
   handleError,
   notify,
   openPathAsTab,
+  prefs,
   refreshAllActiveRepo,
   refs,
   remotes,
   repos,
+  runWithProgress,
   setActiveView,
   setAddWtModalOpen,
   setCloneModalOpen,
   setHistoryScope,
   setRebaseModalOnto,
+  setRemotesModal,
   setSidebarCollapsed,
   stashes,
   t,
@@ -527,24 +534,107 @@ export function Sidebar() {
 
           {/* Remotes */}
           <div>
-            <button class={sectionBtnClass} onClick={() => setOpenRemotes((v) => !v)}>
+            <div class={sectionBtnClass} onClick={() => setOpenRemotes((v) => !v)}>
               <span class="flex items-center gap-1">
                 <ChevronRight size={12} class={`chevron-rot ${openRemotes() ? "open" : ""}`} />
                 {t("remotes")} ({remotes().length})
               </span>
-            </button>
+              <div class="flex items-center gap-0.5">
+                <button
+                  class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRemotesModal({ mode: "manage" });
+                  }}
+                  title={t("manageRemotes")}
+                >
+                  <Settings2 size={11.5} />
+                </button>
+                <button
+                  class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenRemotes(true);
+                    setRemotesModal({ mode: "add" });
+                  }}
+                  title={t("addRemote")}
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+            </div>
             <Show when={openRemotes()}>
-              <div class="accordion-enter mt-0.5 space-y-0.5 px-2">
-                <For each={remotes()}>
-                  {(rem) => (
-                    <div class="py-1 text-[11.5px]">
-                      <div class="font-medium">{rem.name}</div>
-                      <div class="truncate text-[10.5px] opacity-60" title={rem.fetchUrl}>
-                        {rem.fetchUrl}
+              <div class="accordion-enter mt-0.5 space-y-0.5">
+                <Show
+                  when={remotes().length > 0}
+                  fallback={
+                    <button
+                      class="w-full rounded-lg px-2 py-1.5 text-left text-[11px] text-[var(--text-muted)] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                      onClick={() => setRemotesModal({ mode: "add" })}
+                    >
+                      + {t("addRemote")}
+                    </button>
+                  }
+                >
+                  <For each={remotes()}>
+                    {(rem) => (
+                      <div
+                        class="group flex items-start gap-1.5 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5"
+                        onClick={() => setRemotesModal({ mode: "manage" })}
+                        title={`${rem.name}\nFetch: ${rem.fetchUrl}${
+                          rem.pushUrl && rem.pushUrl !== rem.fetchUrl
+                            ? `\nPush: ${rem.pushUrl}`
+                            : ""
+                        }`}
+                      >
+                        <Globe size={12} class="mt-0.5 shrink-0 opacity-65" />
+                        <div class="min-w-0 flex-1">
+                          <div class="truncate font-medium">{rem.name}</div>
+                          <div class="truncate text-[10.5px] opacity-60 font-mono">
+                            {rem.fetchUrl}
+                          </div>
+                        </div>
+                        <div class="hidden group-hover:flex shrink-0 items-center gap-0.5 pt-0.5">
+                          <button
+                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                            title={t("fetchRemote")}
+                            disabled={!!busyTask()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const p = activeRepoPath();
+                              if (!p) return;
+                              void runWithProgress(`${t("fetch")} ${rem.name}`, (jobId, push) =>
+                                ipc.fetchRemote(jobId, p, rem.name, prefs().fetchPrune, push)
+                              );
+                            }}
+                          >
+                            <RefreshCw size={11} />
+                          </button>
+                          <button
+                            class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                            title={t("editRemote")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRemotesModal({ mode: "edit", remoteName: rem.name });
+                            }}
+                          >
+                            <Pencil size={11} />
+                          </button>
+                          <button
+                            class="rounded p-0.5 text-[var(--danger)] hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                            title={t("deleteRemote")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRemotesModal({ mode: "delete", remoteName: rem.name });
+                            }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </For>
+                    )}
+                  </For>
+                </Show>
               </div>
             </Show>
           </div>

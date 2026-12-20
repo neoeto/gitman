@@ -58,16 +58,49 @@ pub async fn list_refs(runner: &GitRunner, repo_path: &Path) -> AppResult<Vec<Re
     Ok(items)
 }
 
+fn validate_remote_name(name: &str) -> AppResult<&str> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("Remote name cannot be empty".into()));
+    }
+    if trimmed.starts_with('-') {
+        return Err(AppError::InvalidInput(
+            "Remote name cannot start with '-'".into(),
+        ));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(AppError::InvalidInput(
+            "Remote name cannot contain whitespace".into(),
+        ));
+    }
+    Ok(trimmed)
+}
+
+fn validate_remote_url(url: &str) -> AppResult<&str> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("Remote URL cannot be empty".into()));
+    }
+    Ok(trimmed)
+}
+
 pub async fn list_remotes(runner: &GitRunner, repo_path: &Path) -> AppResult<Vec<RemoteInfo>> {
     let out = runner
         .run_args(repo_path, vec!["remote".into(), "-v".into()])
         .await?;
     let mut map: HashMap<String, RemoteInfo> = HashMap::new();
     for line in out.stdout_str().lines() {
-        let mut parts = line.split_whitespace();
-        let (Some(name), Some(url), Some(kind)) = (parts.next(), parts.next(), parts.next()) else {
+        let Some((name, rest)) = line.split_once('\t') else {
             continue;
         };
+        let Some((url, kind)) = rest.rsplit_once(' ') else {
+            continue;
+        };
+        let name = name.trim();
+        let url = url.trim();
         let entry = map.entry(name.to_string()).or_insert_with(|| RemoteInfo {
             name: name.to_string(),
             fetch_url: String::new(),
@@ -80,7 +113,11 @@ pub async fn list_remotes(runner: &GitRunner, repo_path: &Path) -> AppResult<Vec
         }
     }
     let mut list: Vec<RemoteInfo> = map.into_values().collect();
-    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list.sort_by(|a, b| match (a.name == "origin", b.name == "origin") {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.cmp(&b.name),
+    });
     Ok(list)
 }
 
@@ -89,10 +126,30 @@ pub async fn add_remote(
     repo_path: &Path,
     name: &str,
     url: &str,
+    push_url: Option<&str>,
 ) -> AppResult<()> {
+    let name = validate_remote_name(name)?;
+    let url = validate_remote_url(url)?;
     runner
-        .run_args(repo_path, vec!["remote".into(), "add".into(), "--".into(), name.into(), url.into()])
+        .run_args(
+            repo_path,
+            vec!["remote".into(), "add".into(), "--".into(), name.into(), url.into()],
+        )
         .await?;
+    if let Some(p) = push_url.map(str::trim).filter(|s| !s.is_empty() && *s != url) {
+        runner
+            .run_args(
+                repo_path,
+                vec![
+                    "remote".into(),
+                    "set-url".into(),
+                    "--push".into(),
+                    name.into(),
+                    p.into(),
+                ],
+            )
+            .await?;
+    }
     Ok(())
 }
 
@@ -101,17 +158,69 @@ pub async fn set_remote_url(
     repo_path: &Path,
     name: &str,
     url: &str,
+    push_url: Option<&str>,
 ) -> AppResult<()> {
+    let name = validate_remote_name(name)?;
+    let url = validate_remote_url(url)?;
     runner
         .run_args(
             repo_path,
             vec!["remote".into(), "set-url".into(), name.into(), url.into()],
         )
         .await?;
+    if let Some(p) = push_url.map(str::trim).filter(|s| !s.is_empty() && *s != url) {
+        runner
+            .run_args(
+                repo_path,
+                vec![
+                    "remote".into(),
+                    "set-url".into(),
+                    "--push".into(),
+                    name.into(),
+                    p.into(),
+                ],
+            )
+            .await?;
+    } else {
+        let _ = runner
+            .run(RunOptions {
+                cwd: Some(repo_path),
+                args: vec![
+                    "config".into(),
+                    "--unset-all".into(),
+                    format!("remote.{name}.pushurl"),
+                ],
+                non_interactive: true,
+                allow_nonzero: true,
+                ..Default::default()
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn rename_remote(
+    runner: &GitRunner,
+    repo_path: &Path,
+    old_name: &str,
+    new_name: &str,
+) -> AppResult<()> {
+    let old_name = validate_remote_name(old_name)?;
+    let new_name = validate_remote_name(new_name)?;
+    if old_name == new_name {
+        return Ok(());
+    }
+    runner
+        .run_args(
+            repo_path,
+            vec!["remote".into(), "rename".into(), old_name.into(), new_name.into()],
+        )
+        .await?;
     Ok(())
 }
 
 pub async fn remove_remote(runner: &GitRunner, repo_path: &Path, name: &str) -> AppResult<()> {
+    let name = validate_remote_name(name)?;
     runner
         .run_args(repo_path, vec!["remote".into(), "remove".into(), name.into()])
         .await?;

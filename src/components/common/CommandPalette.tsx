@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Command, FolderGit2, Layers, Settings, Sparkles } from "lucide-solid";
 import {
+  activeRepoPath,
   notify,
   openPathAsTab,
   paletteOpen,
@@ -8,6 +9,7 @@ import {
   setActiveView,
   setAddWtModalOpen,
   setPaletteOpen,
+  setRemotesModal,
   setSettingsOpen,
   t,
   updatePrefs,
@@ -31,6 +33,22 @@ export function CommandPalette() {
       { id: "v-worktrees", label: "View: Worktrees Manager", group: "View", run: () => setActiveView("worktrees") },
       { id: "v-reflog", label: "View: Reflog & Recovery", group: "View", run: () => setActiveView("reflog") },
       { id: "a-wt", label: "Worktree: Create New Worktree", group: "Action", run: () => setAddWtModalOpen(true) },
+      ...(activeRepoPath()
+        ? [
+            {
+              id: "a-remotes",
+              label: `Remotes: ${t("manageRemotes")}`,
+              group: "Action",
+              run: () => setRemotesModal({ mode: "manage" }),
+            },
+            {
+              id: "a-remote-add",
+              label: `Remotes: ${t("addRemote")}`,
+              group: "Action",
+              run: () => setRemotesModal({ mode: "add" }),
+            },
+          ]
+        : []),
       { id: "a-glass-liquid", label: "Glass Mode: Liquid Glass", group: "Appearance", run: () => void updatePrefs({ glassMode: "liquid" }) },
       { id: "a-glass-frosted", label: "Glass Mode: Frosted Glass", group: "Appearance", run: () => void updatePrefs({ glassMode: "frosted" }) },
       { id: "a-glass-solid", label: "Glass Mode: Solid (Performance)", group: "Appearance", run: () => void updatePrefs({ glassMode: "solid" }) },

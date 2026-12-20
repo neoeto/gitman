@@ -81,7 +81,15 @@ export const [toasts, setToasts] = createSignal<ToastItem[]>([]);
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
 export const [cloneModalOpen, setCloneModalOpen] = createSignal(false);
+export type RemotesModalState =
+  | null
+  | { mode: "manage" }
+  | { mode: "add" }
+  | { mode: "edit"; remoteName: string }
+  | { mode: "delete"; remoteName: string };
+
 export const [addWtModalOpen, setAddWtModalOpen] = createSignal(false);
+export const [remotesModal, setRemotesModal] = createSignal<RemotesModalState>(null);
 export const [rebaseModalOnto, setRebaseModalOnto] = createSignal<string | null>(null);
 export const [blameTarget, setBlameTarget] = createSignal<{ filePath: string; rev?: string | null } | null>(null);
 export const [activeConflictFile, setActiveConflictFile] = createSignal<string | null>(null);
@@ -240,11 +248,13 @@ export async function initApp() {
           settingsOpen() ||
           cloneModalOpen() ||
           addWtModalOpen() ||
+          remotesModal() !== null ||
           rebaseModalOnto() !== null;
         setPaletteOpen(false);
         setSettingsOpen(false);
         setCloneModalOpen(false);
         setAddWtModalOpen(false);
+        setRemotesModal(null);
         setRebaseModalOnto(null);
         if (!hadModal && conflictMaximized()) {
           setConflictMaximized(false);
@@ -336,6 +346,8 @@ export async function closeTab(tabId: string) {
   } else {
     setRepoStatus(null);
     setRefs([]);
+    setRemotes([]);
+    setStashes([]);
     setWorktrees([]);
     setHistoryRows([]);
   }

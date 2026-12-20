@@ -29,12 +29,13 @@ pub async fn add_remote(
     repo_path: String,
     name: String,
     url: String,
+    push_url: Option<String>,
 ) -> AppResult<()> {
     let runner = state.runner()?;
     let dirs = inspect_repo_dirs(Path::new(&repo_path))?;
     let lock = state.locks.common_lock(&dirs.common_dir);
     let _g = lock.lock().await;
-    ops_refs::add_remote(&runner, Path::new(&repo_path), &name, &url).await
+    ops_refs::add_remote(&runner, Path::new(&repo_path), &name, &url, push_url.as_deref()).await
 }
 
 #[tauri::command]
@@ -43,12 +44,34 @@ pub async fn set_remote_url(
     repo_path: String,
     name: String,
     url: String,
+    push_url: Option<String>,
 ) -> AppResult<()> {
     let runner = state.runner()?;
     let dirs = inspect_repo_dirs(Path::new(&repo_path))?;
     let lock = state.locks.common_lock(&dirs.common_dir);
     let _g = lock.lock().await;
-    ops_refs::set_remote_url(&runner, Path::new(&repo_path), &name, &url).await
+    ops_refs::set_remote_url(
+        &runner,
+        Path::new(&repo_path),
+        &name,
+        &url,
+        push_url.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn rename_remote(
+    state: State<'_, AppState>,
+    repo_path: String,
+    old_name: String,
+    new_name: String,
+) -> AppResult<()> {
+    let runner = state.runner()?;
+    let dirs = inspect_repo_dirs(Path::new(&repo_path))?;
+    let lock = state.locks.common_lock(&dirs.common_dir);
+    let _g = lock.lock().await;
+    ops_refs::rename_remote(&runner, Path::new(&repo_path), &old_name, &new_name).await
 }
 
 #[tauri::command]

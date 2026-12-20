@@ -2,7 +2,10 @@ use gitman_lib::git::env::discover_git;
 use gitman_lib::git::gix_reader::{inspect_repo_dirs, load_history_page, HistoryQuery};
 use gitman_lib::git::ops_conflict::{detect_operation_state, get_conflict_content, resolve_conflict};
 use gitman_lib::git::ops_rebase::{cherry_pick, get_reflog};
-use gitman_lib::git::ops_refs::{checkout_branch, create_branch, list_refs, merge_branch};
+use gitman_lib::git::ops_refs::{
+    add_remote, checkout_branch, create_branch, list_refs, list_remotes, merge_branch,
+    remove_remote, rename_remote, set_remote_url,
+};
 use gitman_lib::git::ops_status::{commit, get_status, stage_all};
 use gitman_lib::git::ops_worktree::{add_worktree, list_worktrees, lock_worktree, prune_worktrees, remove_worktree, unlock_worktree};
 use gitman_lib::git::runner::GitRunner;
@@ -122,4 +125,67 @@ async fn end_to_end_worktree_conflict_history_and_reflog() {
     let _ = prune_worktrees(&runner, &repo).await.unwrap();
     let _ = std::fs::remove_dir_all(&repo);
     let _ = std::fs::remove_dir_all(&wt_dir);
+}
+
+#[tokio::test]
+async fn remote_management_lifecycle() {
+    let repo = temp_repo_dir("remotes");
+    let runner = init_repo_with_commit(&repo).await;
+
+    assert!(list_remotes(&runner, &repo).await.unwrap().is_empty());
+
+    // Invalid inputs rejected
+    assert!(add_remote(&runner, &repo, "", "https://example.com/a.git", None)
+        .await
+        .is_err());
+    assert!(add_remote(&runner, &repo, "-bad", "https://example.com/a.git", None)
+        .await
+        .is_err());
+    assert!(add_remote(&runner, &repo, "bad name", "https://example.com/a.git", None)
+        .await
+        .is_err());
+    assert!(add_remote(&runner, &repo, "origin", "   ", None)
+        .await
+        .is_err());
+
+    // Add origin & upstream (with custom push url)
+    add_remote(&runner, &repo, "upstream", "https://example.com/upstream.git", Some("git@example.com:fork/upstream.git"))
+        .await
+        .unwrap();
+    add_remote(&runner, &repo, "origin", "https://example.com/origin.git", None)
+        .await
+        .unwrap();
+
+    let list = list_remotes(&runner, &repo).await.unwrap();
+    assert_eq!(list.len(), 2);
+    // origin is sorted first
+    assert_eq!(list[0].name, "origin");
+    assert_eq!(list[0].fetch_url, "https://example.com/origin.git");
+    assert_eq!(list[0].push_url, "https://example.com/origin.git");
+    assert_eq!(list[1].name, "upstream");
+    assert_eq!(list[1].fetch_url, "https://example.com/upstream.git");
+    assert_eq!(list[1].push_url, "git@example.com:fork/upstream.git");
+
+    // Update URL and clear custom push URL
+    set_remote_url(&runner, &repo, "upstream", "https://example.com/upstream-v2.git", None)
+        .await
+        .unwrap();
+    let list = list_remotes(&runner, &repo).await.unwrap();
+    let up = list.iter().find(|r| r.name == "upstream").unwrap();
+    assert_eq!(up.fetch_url, "https://example.com/upstream-v2.git");
+    assert_eq!(up.push_url, "https://example.com/upstream-v2.git");
+
+    // Rename remote
+    rename_remote(&runner, &repo, "upstream", "mirror").await.unwrap();
+    let list = list_remotes(&runner, &repo).await.unwrap();
+    assert!(list.iter().any(|r| r.name == "mirror"));
+    assert!(!list.iter().any(|r| r.name == "upstream"));
+
+    // Remove remote
+    remove_remote(&runner, &repo, "mirror").await.unwrap();
+    let list = list_remotes(&runner, &repo).await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "origin");
+
+    let _ = std::fs::remove_dir_all(&repo);
 }

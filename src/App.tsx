@@ -43,6 +43,7 @@ import { ReflogView } from "@/components/rebase/ReflogView";
 import { InteractiveRebaseModal } from "@/components/rebase/InteractiveRebaseModal";
 import { AddWorktreeModal } from "@/components/worktree/AddWorktreeModal";
 import { CloneModal } from "@/components/repo/CloneModal";
+import { RemoteManagerModal } from "@/components/repo/RemoteManagerModal";
 import { BlameModal } from "@/components/diff/BlameModal";
 import { CommandPalette } from "@/components/common/CommandPalette";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
@@ -251,10 +252,6 @@ export default function App() {
             </div>
           </Show>
 
-          <Show when={!isConflictFullScreen()}>
-            <OperationBanner />
-          </Show>
-
           <Show
             when={activeRepoPath()}
             fallback={
@@ -303,9 +300,9 @@ export default function App() {
               </div>
             }
           >
-            {/* Segmented glass view switcher */}
+            {/* Segmented glass view switcher + inline operation actions */}
             <Show when={!isConflictFullScreen()}>
-              <div class="flex shrink-0 items-center justify-between gap-2 px-2 pt-2">
+              <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 px-2 pt-2">
                 <div class="glass-panel inline-flex items-center gap-0.5 rounded-full p-1">
                   <NavTab view="changes" label={t("changes")} icon={<FileDiff size={13} />} badge={pendingCount()} />
                   <NavTab view="history" label={t("history")} icon={<History size={13} />} />
@@ -321,6 +318,7 @@ export default function App() {
                     />
                   </Show>
                 </div>
+                <OperationBanner />
               </div>
             </Show>
 
@@ -369,6 +367,7 @@ export default function App() {
       <CommandPalette />
       <SettingsModal />
       <CloneModal />
+      <RemoteManagerModal />
       <AddWorktreeModal />
       <InteractiveRebaseModal />
       <BlameModal />

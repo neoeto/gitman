@@ -67,6 +67,7 @@ pub fn run() {
             commands::refs::list_remotes,
             commands::refs::add_remote,
             commands::refs::set_remote_url,
+            commands::refs::rename_remote,
             commands::refs::remove_remote,
             commands::refs::create_branch,
             commands::refs::checkout_branch,

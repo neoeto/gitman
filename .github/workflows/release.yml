@@ -1,49 +1,112 @@
-name: Release Build & Size Gate
+name: Release Build
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a GitHub Release (requires tag_name)"
+        type: boolean
+        default: false
+      tag_name:
+        description: "Release tag name (e.g. v0.1.0, used when publish_release is true)"
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark GitHub Release as prerelease"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
+    name: Build (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - label: macOS Apple Silicon (arm64)
+            os: macos-latest
             target: aarch64-apple-darwin
-            ext: dmg
-          - os: macos-latest
+            platform: macos-arm64
+            bundles: app,dmg
+            run_tests: true
+            size_gate: true
+          - label: macOS Intel (x64)
+            os: macos-latest
             target: x86_64-apple-darwin
-            ext: dmg
-          - os: windows-latest
+            platform: macos-x64
+            bundles: app,dmg
+            run_tests: false
+            size_gate: true
+          - label: Windows (x64)
+            os: windows-latest
             target: x86_64-pc-windows-msvc
-            ext: exe
-          - os: windows-latest
+            platform: windows-x64
+            bundles: nsis,msi
+            run_tests: true
+            size_gate: true
+          - label: Windows (arm64)
+            os: windows-latest
             target: aarch64-pc-windows-msvc
-            ext: exe
+            platform: windows-arm64
+            bundles: nsis
+            run_tests: false
+            size_gate: true
+          - label: Linux (x64)
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+            bundles: deb,rpm,appimage
+            run_tests: true
+            size_gate: false
 
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            rpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - uses: swatinem/rust-cache@v2
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -52,28 +115,292 @@ jobs:
         run: pnpm typecheck && pnpm build
 
       - name: Run Rust tests
+        if: matrix.run_tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build Tauri bundle
-        uses: tauri-apps/tauri-action@v0
-        with:
-          args: --target ${{ matrix.target }}
+      # ------------------------------------------------------------------
+      # macOS Build & Signing
+      # Priority:
+      #   1) Official Apple Developer certificate (APPLE_CERTIFICATE + APPLE_SIGNING_IDENTITY)
+      #   2) Fixed virtual self-signed certificate (MACOS_SELF_SIGNED_CERT_BASE64)
+      #   3) Zero-config ad-hoc signing (APPLE_SIGNING_IDENTITY="-")
+      # ------------------------------------------------------------------
+      - name: Build & sign macOS bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_SELF_SIGNED_CERT_BASE64: ${{ secrets.MACOS_SELF_SIGNED_CERT_BASE64 }}
+          MACOS_SELF_SIGNED_CERT_PASSWORD: ${{ secrets.MACOS_SELF_SIGNED_CERT_PASSWORD }}
+          MACOS_SELF_SIGNED_IDENTITY: ${{ secrets.MACOS_SELF_SIGNED_IDENTITY }}
+        run: |
+          set -euo pipefail
+          TARGET="${{ matrix.target }}"
+          BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle"
 
-      - name: Enforce <= 20 MB installer size gate
+          if [ -n "${APPLE_CERTIFICATE:-}" ] && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "Signing macOS bundle with official Apple Developer certificate..."
+            pnpm tauri build --target "${TARGET}" --bundles app,dmg
+          elif [ -n "${MACOS_SELF_SIGNED_CERT_BASE64:-}" ]; then
+            echo "Signing macOS bundle with fixed self-signed virtual certificate..."
+            APPLE_SIGNING_IDENTITY="-" pnpm tauri build --target "${TARGET}" --bundles app
+
+            KEYCHAIN_PATH="${RUNNER_TEMP}/gitman-selfsigned.keychain-db"
+            KEYCHAIN_PASS="gitman-ci-temp-$(date +%s)"
+            P12_PATH="${RUNNER_TEMP}/macos-selfsigned.p12"
+
+            printf '%s' "${MACOS_SELF_SIGNED_CERT_BASE64}" | base64 --decode > "${P12_PATH}"
+
+            security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security import "${P12_PATH}" -k "${KEYCHAIN_PATH}" \
+              -P "${MACOS_SELF_SIGNED_CERT_PASSWORD:-}" \
+              -A -T /usr/bin/codesign -T /usr/bin/security
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+            security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
+
+            IDENTITY="${MACOS_SELF_SIGNED_IDENTITY:-}"
+            if [ -z "${IDENTITY}" ]; then
+              IDENTITY=$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | awk 'NR==1{print $2}')
+            fi
+            if [ -z "${IDENTITY}" ]; then
+              echo "::error::Could not resolve a code-signing identity from MACOS_SELF_SIGNED_CERT_BASE64"
+              exit 1
+            fi
+            echo "Using self-signed identity: ${IDENTITY}"
+
+            APP_PATH=$(find "${BUNDLE_DIR}/macos" -maxdepth 1 -name "*.app" | head -n 1)
+            codesign --force --deep --timestamp=none --sign "${IDENTITY}" --keychain "${KEYCHAIN_PATH}" "${APP_PATH}"
+            codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+
+            # Package signed .app into a clean DMG with /Applications shortcut and sign the DMG
+            APP_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+            PRODUCT_NAME=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+            ARCH_LABEL="aarch64"
+            if [ "${TARGET}" = "x86_64-apple-darwin" ]; then
+              ARCH_LABEL="x64"
+            fi
+            mkdir -p "${BUNDLE_DIR}/dmg"
+            DMG_STAGE="${RUNNER_TEMP}/dmg-stage-${ARCH_LABEL}"
+            rm -rf "${DMG_STAGE}"
+            mkdir -p "${DMG_STAGE}"
+            cp -R "${APP_PATH}" "${DMG_STAGE}/"
+            ln -s /Applications "${DMG_STAGE}/Applications"
+            DMG_PATH="${BUNDLE_DIR}/dmg/${PRODUCT_NAME}_${APP_VERSION}_${ARCH_LABEL}.dmg"
+            rm -f "${DMG_PATH}"
+            hdiutil create -volname "${PRODUCT_NAME}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_PATH}"
+            codesign --force --timestamp=none --sign "${IDENTITY}" --keychain "${KEYCHAIN_PATH}" "${DMG_PATH}"
+            rm -rf "${DMG_STAGE}"
+          else
+            echo "No macOS certificate secret configured; building with ad-hoc signing (-)."
+            APPLE_SIGNING_IDENTITY="-" pnpm tauri build --target "${TARGET}" --bundles app,dmg
+          fi
+
+      - name: Cleanup macOS temporary signing files
+        if: always() && runner.os == 'macOS'
         shell: bash
         run: |
+          rm -f "${RUNNER_TEMP}/macos-selfsigned.p12"
+          if [ -f "${RUNNER_TEMP}/gitman-selfsigned.keychain-db" ]; then
+            security delete-keychain "${RUNNER_TEMP}/gitman-selfsigned.keychain-db" || true
+          fi
+
+      # ------------------------------------------------------------------
+      # Windows Build & Optional Signing (Self-Signed or Official .pfx)
+      # ------------------------------------------------------------------
+      - name: Build & optionally sign Windows bundle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $target = "${{ matrix.target }}"
+          $bundles = "${{ matrix.bundles }}"
+
+          if ($env:WINDOWS_CERTIFICATE_BASE64) {
+            Write-Host "Configuring Windows Authenticode signing via WINDOWS_CERTIFICATE_BASE64..."
+            $pfxPath = Join-Path $env:RUNNER_TEMP "win-cert.pfx"
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
+            $env:WIN_CERT_PATH = $pfxPath
+
+            $signScriptPath = Join-Path $env:RUNNER_TEMP "sign-win.ps1"
+            $signLines = @(
+              'param([string]$FilePath)',
+              '$ErrorActionPreference = "Stop"',
+              '$signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName',
+              'if (-not $signtool) { throw "signtool.exe not found in Windows Kits" }',
+              '$argsBase = @("sign", "/f", $env:WIN_CERT_PATH, "/fd", "SHA256")',
+              'if ($env:WINDOWS_CERTIFICATE_PASSWORD) { $argsBase += @("/p", $env:WINDOWS_CERTIFICATE_PASSWORD) }',
+              '& $signtool @($argsBase + @("/tr", "http://timestamp.digicert.com", "/td", "SHA256", $FilePath))',
+              'if ($LASTEXITCODE -ne 0) {',
+              '  Write-Warning "Timestamped signing failed; retrying without timestamp server..."',
+              '  & $signtool @($argsBase + @($FilePath))',
+              '  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }',
+              '}'
+            )
+            ($signLines -join "`r`n") | Set-Content -Path $signScriptPath -Encoding UTF8
+
+            $cfgPath = Join-Path $env:RUNNER_TEMP "win-sign-config.json"
+            $cfgObj = @{
+              bundle = @{
+                windows = @{
+                  signCommand = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$signScriptPath`" `"%1`""
+                }
+              }
+            }
+            $cfgObj | ConvertTo-Json -Depth 5 | Set-Content -Path $cfgPath -Encoding UTF8
+
+            pnpm tauri build --target $target --bundles $bundles --config $cfgPath
+          } else {
+            Write-Host "No Windows certificate secret configured; building unsigned installers."
+            pnpm tauri build --target $target --bundles $bundles
+          }
+
+      - name: Cleanup Windows temporary signing files
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "win-cert.pfx")
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "sign-win.ps1")
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP "win-sign-config.json")
+
+      # ------------------------------------------------------------------
+      # Linux Build
+      # ------------------------------------------------------------------
+      - name: Build Linux bundle
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          pnpm tauri build --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}"
+
+      # ------------------------------------------------------------------
+      # Collect Artifacts & Enforce Size Gate
+      # ------------------------------------------------------------------
+      - name: Collect installers & check size gate
+        shell: bash
+        run: |
+          set -euo pipefail
           MAX_BYTES=20971520
           BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle"
+          OUT_DIR="release-assets"
+          mkdir -p "${OUT_DIR}"
+
           FOUND=0
           while IFS= read -r -d '' file; do
             FOUND=1
             SIZE=$(wc -c < "$file")
-            echo "$file -> $SIZE bytes ($(( SIZE / 1024 / 1024 )) MB)"
-            if [ "$SIZE" -gt "$MAX_BYTES" ]; then
+            MB=$(( SIZE / 1024 / 1024 ))
+            echo "Found artifact: $file -> $SIZE bytes (~${MB} MB)"
+            cp "$file" "${OUT_DIR}/"
+            if [ "${{ matrix.size_gate }}" = "true" ] && [ "$SIZE" -gt "$MAX_BYTES" ]; then
               echo "::error::Installer $file exceeds 20 MB limit ($SIZE > $MAX_BYTES)!"
               exit 1
             fi
-          done < <(find "$BUNDLE_DIR" -type f \( -name "*.dmg" -o -name "*.exe" -o -name "*.msi" \) -print0)
+          done < <(find "$BUNDLE_DIR" -type f \( -name "*.dmg" -o -name "*.exe" -o -name "*.msi" -o -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" \) -print0)
+
           if [ "$FOUND" -eq 0 ]; then
-            echo "::warning::No installer artifacts found in $BUNDLE_DIR"
+            echo "::error::No installer artifacts found in $BUNDLE_DIR"
+            exit 1
           fi
+          ls -lh "${OUT_DIR}"
+
+      - name: Upload platform artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitman-${{ matrix.platform }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish Release & Checksums
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          pattern: gitman-*
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd dist-release
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitman-all-platforms
+          path: dist-release/*
+          retention-days: 30
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            if [[ "${GITHUB_REF_NAME}" == *"-"* ]]; then
+              echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ "${{ inputs.publish_release }}" == "true" && -n "${{ inputs.tag_name }}" ]]; then
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=${{ inputs.prerelease }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        if: steps.meta.outputs.should_publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: GitMan ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: dist-release/*
+          body: |
+            ## 安装说明 / Installation Notes
+
+            > 本发行版未使用付费 Apple Developer / Windows OV·EV 商业签名证书构建，首次打开可能会触发系统安全提示；可通过 `SHA256SUMS.txt` 校验文件完整性。
+
+            ### macOS (`.dmg`)
+            - **Apple Silicon (M1–M4)**: 下载 `*_aarch64.dmg`
+            - **Intel Mac**: 下载 `*_x64.dmg`
+            - 若提示「已损坏，无法打开」或「无法验证开发者」，请将 `GitMan.app` 拖入「应用程序」后，在终端执行一次：
+              ```bash
+              xattr -cr /Applications/GitMan.app
+              ```
+
+            ### Windows (`.exe` / `.msi`)
+            - **x64**: 下载 `*_x64-setup.exe` 或 `*_x64_*.msi`
+            - **ARM64**: 下载 `*_arm64-setup.exe`
+            - 若弹出 Windows SmartScreen 提示，点击「更多信息 (More info)」→「仍要运行 (Run anyway)」。
+
+            ### Linux (`.AppImage` / `.deb` / `.rpm`)
+            - Debian / Ubuntu: `sudo apt install ./GitMan_*_amd64.deb`
+            - Fedora / RHEL: `sudo dnf install ./GitMan-*.x86_64.rpm`
+            - AppImage: `chmod +x GitMan_*_amd64.AppImage && ./GitMan_*_amd64.AppImage`
+
+            ### 校验完整性 / Verify Checksums
+            ```bash
+            shasum -a 256 -c SHA256SUMS.txt
+            ```

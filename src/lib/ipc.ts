@@ -159,10 +159,12 @@ export const ipc = {
   // Refs, remotes, stash
   listRefs: (repoPath: string) => invoke<RefItem[]>("list_refs", { repoPath }),
   listRemotes: (repoPath: string) => invoke<RemoteInfo[]>("list_remotes", { repoPath }),
-  addRemote: (repoPath: string, name: string, url: string) =>
-    invoke<void>("add_remote", { repoPath, name, url }),
-  setRemoteUrl: (repoPath: string, name: string, url: string) =>
-    invoke<void>("set_remote_url", { repoPath, name, url }),
+  addRemote: (repoPath: string, name: string, url: string, pushUrl?: string | null) =>
+    invoke<void>("add_remote", { repoPath, name, url, pushUrl: pushUrl ?? null }),
+  setRemoteUrl: (repoPath: string, name: string, url: string, pushUrl?: string | null) =>
+    invoke<void>("set_remote_url", { repoPath, name, url, pushUrl: pushUrl ?? null }),
+  renameRemote: (repoPath: string, oldName: string, newName: string) =>
+    invoke<void>("rename_remote", { repoPath, oldName, newName }),
   removeRemote: (repoPath: string, name: string) =>
     invoke<void>("remove_remote", { repoPath, name }),
   createBranch: (
