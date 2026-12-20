@@ -270,7 +270,11 @@ mod tests {
 
     #[test]
     fn merges_path_lists_without_duplicates() {
-        let merged = merge_path_lists("/opt/homebrew/bin:/usr/bin", "/usr/bin:/usr/local/bin");
-        assert_eq!(merged, "/opt/homebrew/bin:/usr/bin:/usr/local/bin");
+        let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
+        let primary = format!("/opt/homebrew/bin{sep}/usr/bin");
+        let extra = format!("/usr/bin{sep}/usr/local/bin");
+        let expected = format!("/opt/homebrew/bin{sep}/usr/bin{sep}/usr/local/bin");
+        let merged = merge_path_lists(&primary, &extra);
+        assert_eq!(merged, expected);
     }
 }

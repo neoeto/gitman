@@ -145,29 +145,58 @@ jobs:
 
           if [ -n "${APPLE_CERTIFICATE:-}" ] && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
             echo "Signing macOS bundle with official Apple Developer certificate..."
+            CLEAN_CERT="$(printf '%s' "${APPLE_CERTIFICATE}" | tr -d '[:space:]')"
+            export APPLE_CERTIFICATE="${CLEAN_CERT}"
+            CHECK_P12="${RUNNER_TEMP}/apple-cert-check.p12"
+            if ! printf '%s' "${APPLE_CERTIFICATE}" | base64 --decode > "${CHECK_P12}" 2>/dev/null || [ ! -s "${CHECK_P12}" ]; then
+              echo "::error::APPLE_CERTIFICATE is not valid base64 data. If you intended to use the self-signed cert, remove APPLE_CERTIFICATE/APPLE_SIGNING_IDENTITY and set MACOS_SELF_SIGNED_CERT_BASE64 instead."
+              rm -f "${CHECK_P12}"
+              exit 1
+            fi
+            rm -f "${CHECK_P12}"
             pnpm tauri build --target "${TARGET}" --bundles app,dmg
           elif [ -n "${MACOS_SELF_SIGNED_CERT_BASE64:-}" ]; then
             echo "Signing macOS bundle with fixed self-signed virtual certificate..."
+            # Prevent Tauri's built-in bundler from attempting to import any stray APPLE_CERTIFICATE secret
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
             APPLE_SIGNING_IDENTITY="-" pnpm tauri build --target "${TARGET}" --bundles app
 
             KEYCHAIN_PATH="${RUNNER_TEMP}/gitman-selfsigned.keychain-db"
             KEYCHAIN_PASS="gitman-ci-temp-$(date +%s)"
             P12_PATH="${RUNNER_TEMP}/macos-selfsigned.p12"
 
-            printf '%s' "${MACOS_SELF_SIGNED_CERT_BASE64}" | base64 --decode > "${P12_PATH}"
+            printf '%s' "${MACOS_SELF_SIGNED_CERT_BASE64}" | tr -d '[:space:]' | base64 --decode > "${P12_PATH}"
 
             security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
             security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
             security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
-            security import "${P12_PATH}" -k "${KEYCHAIN_PATH}" \
+            if ! security import "${P12_PATH}" -k "${KEYCHAIN_PATH}" \
               -P "${MACOS_SELF_SIGNED_CERT_PASSWORD:-}" \
-              -A -T /usr/bin/codesign -T /usr/bin/security
+              -A -T /usr/bin/codesign -T /usr/bin/security; then
+              echo "Direct PKCS#12 import failed; attempting OpenSSL legacy re-export for macOS Keychain..."
+              PEM_TMP="${RUNNER_TEMP}/macos-selfsigned.pem"
+              P12_LEGACY="${RUNNER_TEMP}/macos-selfsigned-legacy.p12"
+              openssl pkcs12 -in "${P12_PATH}" -nodes -out "${PEM_TMP}" -passin "pass:${MACOS_SELF_SIGNED_CERT_PASSWORD:-}"
+              LEGACY_ARG=()
+              if openssl pkcs12 -help 2>&1 | grep -q -- "-legacy"; then
+                LEGACY_ARG=(-legacy)
+              fi
+              openssl pkcs12 -export "${LEGACY_ARG[@]}" -in "${PEM_TMP}" -out "${P12_LEGACY}" -passout "pass:${MACOS_SELF_SIGNED_CERT_PASSWORD:-}"
+              rm -f "${PEM_TMP}"
+              security import "${P12_LEGACY}" -k "${KEYCHAIN_PATH}" \
+                -P "${MACOS_SELF_SIGNED_CERT_PASSWORD:-}" \
+                -A -T /usr/bin/codesign -T /usr/bin/security
+              rm -f "${P12_LEGACY}"
+            fi
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
             security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
 
             IDENTITY="${MACOS_SELF_SIGNED_IDENTITY:-}"
             if [ -z "${IDENTITY}" ]; then
-              IDENTITY=$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | awk 'NR==1{print $2}')
+              IDENTITY=$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | awk 'NR==1 && $2 ~ /^[0-9A-F]{40}$/{print $2}')
+            fi
+            if [ -z "${IDENTITY}" ]; then
+              IDENTITY=$(security find-identity -p codesigning "${KEYCHAIN_PATH}" | awk 'NR==1 && $2 ~ /^[0-9A-F]{40}$/{print $2}')
             fi
             if [ -z "${IDENTITY}" ]; then
               echo "::error::Could not resolve a code-signing identity from MACOS_SELF_SIGNED_CERT_BASE64"
@@ -199,6 +228,7 @@ jobs:
             rm -rf "${DMG_STAGE}"
           else
             echo "No macOS certificate secret configured; building with ad-hoc signing (-)."
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
             APPLE_SIGNING_IDENTITY="-" pnpm tauri build --target "${TARGET}" --bundles app,dmg
           fi
 
@@ -206,7 +236,7 @@ jobs:
         if: always() && runner.os == 'macOS'
         shell: bash
         run: |
-          rm -f "${RUNNER_TEMP}/macos-selfsigned.p12"
+          rm -f "${RUNNER_TEMP}/macos-selfsigned.p12" "${RUNNER_TEMP}/macos-selfsigned-legacy.p12" "${RUNNER_TEMP}/macos-selfsigned.pem" "${RUNNER_TEMP}/apple-cert-check.p12"
           if [ -f "${RUNNER_TEMP}/gitman-selfsigned.keychain-db" ]; then
             security delete-keychain "${RUNNER_TEMP}/gitman-selfsigned.keychain-db" || true
           fi

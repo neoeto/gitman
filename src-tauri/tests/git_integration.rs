@@ -1123,8 +1123,8 @@ async fn submodule_list_deinit_update_and_sync() {
         .await
         .unwrap();
 
-    // Add submodule via git CLI
-    let sub_url = sub_origin.to_string_lossy().to_string();
+    // Add submodule via git CLI (normalize slashes so Windows .gitmodules URL matches cleanly)
+    let sub_url = sub_origin.to_string_lossy().replace('\\', "/");
     runner
         .run_args(
             &main_repo,
