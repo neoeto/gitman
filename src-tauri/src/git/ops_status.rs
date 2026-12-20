@@ -1,8 +1,10 @@
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::git::parse::{build_partial_patch, parse_status_v2_z, parse_unified_diff, ParsedDiff, RepoStatus};
 use crate::git::runner::{GitRunner, RunOptions};
-use serde::Serialize;
-use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 
 pub async fn get_status(runner: &GitRunner, repo_path: &Path) -> AppResult<RepoStatus> {
     let out = runner
@@ -145,6 +147,254 @@ pub async fn get_commit_file_diff(
 
     let out = runner.run_args(repo_path, args).await?;
     Ok(parse_unified_diff(file_path, &out.stdout_str()))
+}
+
+const MAX_CONTEXT_FILE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CONTEXT_RETURN_LINES: usize = 50_000;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiffContextSource {
+    #[serde(rename_all = "camelCase")]
+    WorkingTree { file_path: String },
+    #[serde(rename_all = "camelCase")]
+    StagedIndex { file_path: String },
+    #[serde(rename_all = "camelCase")]
+    Commit { oid: String, file_path: String },
+    #[serde(rename_all = "camelCase")]
+    Compare { target_oid: String, file_path: String },
+    #[serde(rename_all = "camelCase")]
+    Stash {
+        ref_name: String,
+        file_path: String,
+        is_untracked: bool,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LineRangeRequest {
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffContextLine {
+    pub line_no: u32,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffContextResponse {
+    pub total_lines: u32,
+    pub truncated: bool,
+    pub lines: Vec<DiffContextLine>,
+}
+
+fn validate_rel_file_path(file_path: &str) -> AppResult<&str> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err(AppError::InvalidInput("Invalid relative file path.".into()));
+    }
+    let rel = Path::new(trimmed);
+    for comp in rel.components() {
+        match comp {
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid relative file path: {trimmed}"
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(trimmed)
+}
+
+fn validate_rev_token(rev: &str) -> AppResult<&str> {
+    let trimmed = rev.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(AppError::InvalidInput(format!("Invalid revision: {rev}")));
+    }
+    Ok(trimmed)
+}
+
+fn slice_context_lines(
+    raw_bytes: &[u8],
+    truncated: bool,
+    ranges: &[LineRangeRequest],
+) -> DiffContextResponse {
+    if raw_bytes.is_empty() {
+        return DiffContextResponse {
+            total_lines: 0,
+            truncated,
+            lines: Vec::new(),
+        };
+    }
+
+    let sample_len = raw_bytes.len().min(8192);
+    if raw_bytes[..sample_len].contains(&0) {
+        return DiffContextResponse {
+            total_lines: 0,
+            truncated: false,
+            lines: Vec::new(),
+        };
+    }
+
+    let mut content = String::from_utf8_lossy(raw_bytes).into_owned();
+    if truncated {
+        if let Some(pos) = content.rfind('\n') {
+            content.truncate(pos);
+        }
+    }
+
+    let all_lines: Vec<&str> = content.lines().collect();
+    let total_lines = all_lines.len() as u32;
+    if ranges.is_empty() || all_lines.is_empty() {
+        return DiffContextResponse {
+            total_lines,
+            truncated,
+            lines: Vec::new(),
+        };
+    }
+
+    let mut picked: BTreeMap<u32, String> = BTreeMap::new();
+    let mut hit_cap = false;
+    for r in ranges {
+        if r.end_line == 0 || r.start_line > r.end_line {
+            continue;
+        }
+        let start = (r.start_line.max(1) as usize).min(all_lines.len() + 1);
+        let end = (r.end_line as usize).min(all_lines.len());
+        if start > end {
+            continue;
+        }
+        for idx in start..=end {
+            if picked.len() >= MAX_CONTEXT_RETURN_LINES {
+                hit_cap = true;
+                break;
+            }
+            picked
+                .entry(idx as u32)
+                .or_insert_with(|| all_lines[idx - 1].to_string());
+        }
+        if hit_cap {
+            break;
+        }
+    }
+
+    let lines = picked
+        .into_iter()
+        .map(|(line_no, content)| DiffContextLine { line_no, content })
+        .collect();
+
+    DiffContextResponse {
+        total_lines,
+        truncated: truncated || hit_cap,
+        lines,
+    }
+}
+
+async fn read_git_object_bytes(
+    runner: &GitRunner,
+    repo_path: &Path,
+    spec: String,
+) -> AppResult<(Vec<u8>, bool)> {
+    let out = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec!["show".into(), spec],
+            allow_nonzero: true,
+            non_interactive: true,
+            ..Default::default()
+        })
+        .await?;
+
+    if out.code != 0 {
+        return Ok((Vec::new(), false));
+    }
+
+    let mut bytes = out.stdout;
+    let truncated = bytes.len() > MAX_CONTEXT_FILE_BYTES;
+    if truncated {
+        bytes.truncate(MAX_CONTEXT_FILE_BYTES);
+    }
+    Ok((bytes, truncated))
+}
+
+pub async fn get_diff_context_lines(
+    runner: &GitRunner,
+    repo_path: &Path,
+    source: &DiffContextSource,
+    ranges: &[LineRangeRequest],
+) -> AppResult<DiffContextResponse> {
+    let (bytes, truncated) = match source {
+        DiffContextSource::WorkingTree { file_path } => {
+            let rel = validate_rel_file_path(file_path)?;
+            let full = repo_path.join(rel);
+            let Ok(meta) = std::fs::metadata(&full) else {
+                return Ok(DiffContextResponse {
+                    total_lines: 0,
+                    truncated: false,
+                    lines: Vec::new(),
+                });
+            };
+            if meta.is_dir() {
+                return Ok(DiffContextResponse {
+                    total_lines: 0,
+                    truncated: false,
+                    lines: Vec::new(),
+                });
+            }
+            let file = std::fs::File::open(&full)?;
+            let cap = (meta.len() as usize).min(MAX_CONTEXT_FILE_BYTES + 1);
+            let mut buf = Vec::with_capacity(cap);
+            file.take((MAX_CONTEXT_FILE_BYTES + 1) as u64)
+                .read_to_end(&mut buf)?;
+            let trunc = buf.len() > MAX_CONTEXT_FILE_BYTES;
+            if trunc {
+                buf.truncate(MAX_CONTEXT_FILE_BYTES);
+            }
+            (buf, trunc)
+        }
+        DiffContextSource::StagedIndex { file_path } => {
+            let rel = validate_rel_file_path(file_path)?.replace('\\', "/");
+            read_git_object_bytes(runner, repo_path, format!(":0:{rel}")).await?
+        }
+        DiffContextSource::Commit { oid, file_path } => {
+            let rev = validate_rev_token(oid)?;
+            let rel = validate_rel_file_path(file_path)?.replace('\\', "/");
+            read_git_object_bytes(runner, repo_path, format!("{rev}:{rel}")).await?
+        }
+        DiffContextSource::Compare {
+            target_oid,
+            file_path,
+        } => {
+            let rev = validate_rev_token(target_oid)?;
+            let rel = validate_rel_file_path(file_path)?.replace('\\', "/");
+            read_git_object_bytes(runner, repo_path, format!("{rev}:{rel}")).await?
+        }
+        DiffContextSource::Stash {
+            ref_name,
+            file_path,
+            is_untracked,
+        } => {
+            let rev = validate_rev_token(ref_name)?;
+            let rel = validate_rel_file_path(file_path)?.replace('\\', "/");
+            let spec = if *is_untracked {
+                format!("{rev}^3:{rel}")
+            } else {
+                format!("{rev}:{rel}")
+            };
+            read_git_object_bytes(runner, repo_path, spec).await?
+        }
+    };
+
+    Ok(slice_context_lines(&bytes, truncated, ranges))
 }
 
 pub async fn apply_hunk_or_lines(
@@ -468,5 +718,52 @@ mod tests {
         assert!(add_to_gitignore(&dir, "a\nb").is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slices_context_lines_cleanly_with_dedup_and_bounds() {
+        let raw = b"line1\nline2\r\nline3\nline4\nline5\n";
+        let resp = slice_context_lines(
+            raw,
+            false,
+            &[
+                LineRangeRequest { start_line: 4, end_line: 10 },
+                LineRangeRequest { start_line: 2, end_line: 4 },
+                LineRangeRequest { start_line: 0, end_line: 1 },
+            ],
+        );
+        assert_eq!(resp.total_lines, 5);
+        assert!(!resp.truncated);
+        assert_eq!(
+            resp.lines,
+            vec![
+                DiffContextLine { line_no: 1, content: "line1".into() },
+                DiffContextLine { line_no: 2, content: "line2".into() },
+                DiffContextLine { line_no: 3, content: "line3".into() },
+                DiffContextLine { line_no: 4, content: "line4".into() },
+                DiffContextLine { line_no: 5, content: "line5".into() },
+            ]
+        );
+
+        let meta_only = slice_context_lines(raw, false, &[]);
+        assert_eq!(meta_only.total_lines, 5);
+        assert!(meta_only.lines.is_empty());
+
+        let binary = slice_context_lines(b"abc\0def\n", false, &[LineRangeRequest { start_line: 1, end_line: 1 }]);
+        assert_eq!(binary.total_lines, 0);
+        assert!(binary.lines.is_empty());
+    }
+
+    #[test]
+    fn validates_context_paths_and_revs() {
+        assert!(validate_rel_file_path("src/main.rs").is_ok());
+        assert!(validate_rel_file_path("../secret").is_err());
+        assert!(validate_rel_file_path("/etc/passwd").is_err());
+        assert!(validate_rel_file_path("").is_err());
+
+        assert!(validate_rev_token("HEAD").is_ok());
+        assert!(validate_rev_token("stash@{0}").is_ok());
+        assert!(validate_rev_token("--all").is_err());
+        assert!(validate_rev_token("a b").is_err());
     }
 }

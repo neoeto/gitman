@@ -586,6 +586,21 @@ export function FileHistoryModal() {
                     >
                       <HunkDiffViewer
                         diff={diff()}
+                        contextSource={
+                          comparePair()
+                            ? {
+                                kind: "compare",
+                                targetOid: comparePair()!.target.oid,
+                                filePath: comparePair()!.target.filePath,
+                              }
+                            : selected()
+                            ? {
+                                kind: "commit",
+                                oid: selected()!.oid,
+                                filePath: selected()!.filePath,
+                              }
+                            : null
+                        }
                         blameRev={comparePair()?.target.oid ?? selected()?.oid ?? null}
                         hideFileHistory
                       />

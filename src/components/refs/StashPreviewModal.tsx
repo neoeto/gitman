@@ -328,7 +328,20 @@ export function StashPreviewModal() {
 
                 {/* Right: Diff Viewer */}
                 <div class="min-w-0 flex-1 overflow-hidden p-2.5">
-                  <HunkDiffViewer diff={fileDiff()} hideFileHistory />
+                  <HunkDiffViewer
+                    diff={fileDiff()}
+                    contextSource={
+                      selectedFile()
+                        ? {
+                            kind: "stash",
+                            refName: st().refName,
+                            filePath: selectedFile()!.path,
+                            isUntracked: selectedFile()!.isUntracked,
+                          }
+                        : null
+                    }
+                    hideFileHistory
+                  />
                 </div>
               </div>
             </div>

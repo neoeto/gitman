@@ -13,7 +13,8 @@ use gitman_lib::git::ops_refs::{
     list_remotes, merge_branch, remove_remote, rename_remote, save_stash, set_remote_url,
 };
 use gitman_lib::git::ops_status::{
-    commit, get_commit_template, get_recent_commit_messages, get_status, stage_all,
+    commit, get_commit_template, get_diff_context_lines, get_recent_commit_messages, get_status,
+    stage_all, DiffContextSource, LineRangeRequest,
 };
 use gitman_lib::git::ops_submodule::{
     deinit_submodule, list_submodules, sync_submodules, update_submodules_stream,
@@ -1248,6 +1249,129 @@ async fn list_repo_files_and_read_working_file_checks() {
 
     // Reject path traversal
     assert!(read_working_file(&repo, "../outside.txt").is_err());
+
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn diff_context_lines_across_all_sources() {
+    let repo = temp_repo_dir("diff-context");
+    let runner = init_repo_with_commit(&repo).await;
+
+    // Create a 30-line file and commit it
+    let base_lines: Vec<String> = (1..=30).map(|i| format!("base line {i}")).collect();
+    std::fs::write(repo.join("long.txt"), base_lines.join("\n") + "\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "add long.txt", false, false, true)
+        .await
+        .unwrap();
+
+    // Commit 2: modify line 15
+    let mut v2_lines = base_lines.clone();
+    v2_lines[14] = "commit v2 line 15".to_string();
+    std::fs::write(repo.join("long.txt"), v2_lines.join("\n") + "\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "update line 15", false, false, true)
+        .await
+        .unwrap();
+    let head_oid = runner
+        .run_args(&repo, vec!["rev-parse".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str()
+        .trim()
+        .to_string();
+
+    // 1. Commit source
+    let c_resp = get_diff_context_lines(
+        &runner,
+        &repo,
+        &DiffContextSource::Commit {
+            oid: head_oid.clone(),
+            file_path: "long.txt".into(),
+        },
+        &[
+            LineRangeRequest { start_line: 1, end_line: 3 },
+            LineRangeRequest { start_line: 15, end_line: 15 },
+            LineRangeRequest { start_line: 29, end_line: 30 },
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(c_resp.total_lines, 30);
+    assert_eq!(c_resp.lines.len(), 6);
+    assert_eq!(c_resp.lines[0].content, "base line 1");
+    assert_eq!(c_resp.lines[3].line_no, 15);
+    assert_eq!(c_resp.lines[3].content, "commit v2 line 15");
+    assert_eq!(c_resp.lines[5].line_no, 30);
+
+    // 2. Compare source (target_oid)
+    let cmp_resp = get_diff_context_lines(
+        &runner,
+        &repo,
+        &DiffContextSource::Compare {
+            target_oid: head_oid.clone(),
+            file_path: "long.txt".into(),
+        },
+        &[LineRangeRequest { start_line: 14, end_line: 16 }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(cmp_resp.total_lines, 30);
+    assert_eq!(cmp_resp.lines[1].content, "commit v2 line 15");
+
+    // 3. StagedIndex vs WorkingTree distinction
+    let mut staged_lines = v2_lines.clone();
+    staged_lines[1] = "staged line 2".to_string();
+    std::fs::write(repo.join("long.txt"), staged_lines.join("\n") + "\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+
+    let mut wt_lines = staged_lines.clone();
+    wt_lines[1] = "worktree line 2".to_string();
+    std::fs::write(repo.join("long.txt"), wt_lines.join("\n") + "\n").unwrap();
+
+    let idx_resp = get_diff_context_lines(
+        &runner,
+        &repo,
+        &DiffContextSource::StagedIndex {
+            file_path: "long.txt".into(),
+        },
+        &[LineRangeRequest { start_line: 2, end_line: 2 }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(idx_resp.lines[0].content, "staged line 2");
+
+    let wt_resp = get_diff_context_lines(
+        &runner,
+        &repo,
+        &DiffContextSource::WorkingTree {
+            file_path: "long.txt".into(),
+        },
+        &[LineRangeRequest { start_line: 2, end_line: 2 }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(wt_resp.lines[0].content, "worktree line 2");
+
+    // 4. Stash source
+    save_stash(&runner, &repo, Some("ctx stash"), false, false, None)
+        .await
+        .unwrap();
+    let stash_resp = get_diff_context_lines(
+        &runner,
+        &repo,
+        &DiffContextSource::Stash {
+            ref_name: "stash@{0}".into(),
+            file_path: "long.txt".into(),
+            is_untracked: false,
+        },
+        &[LineRangeRequest { start_line: 2, end_line: 2 }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(stash_resp.total_lines, 30);
+    assert_eq!(stash_resp.lines[0].content, "worktree line 2");
 
     let _ = std::fs::remove_dir_all(&repo);
 }

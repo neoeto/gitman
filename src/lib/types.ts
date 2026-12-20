@@ -222,6 +222,29 @@ export interface ParsedDiff {
   rawDiff: string;
 }
 
+export type DiffContextSource =
+  | { kind: "workingTree"; filePath: string }
+  | { kind: "stagedIndex"; filePath: string }
+  | { kind: "commit"; oid: string; filePath: string }
+  | { kind: "compare"; targetOid: string; filePath: string }
+  | { kind: "stash"; refName: string; filePath: string; isUntracked: boolean };
+
+export interface LineRangeRequest {
+  startLine: number;
+  endLine: number;
+}
+
+export interface DiffContextLine {
+  lineNo: number;
+  content: string;
+}
+
+export interface DiffContextResponse {
+  totalLines: number;
+  truncated: boolean;
+  lines: DiffContextLine[];
+}
+
 export interface RefBadge {
   name: string;
   kind: "head" | "local" | "remote" | "tag" | "stash" | "worktree";

@@ -1682,7 +1682,15 @@ export function HistoryView() {
                 />
 
                 <div class="min-w-0 flex-1">
-                  <HunkDiffViewer diff={fileDiff()} blameRev={det().oid} />
+                  <HunkDiffViewer
+                    diff={fileDiff()}
+                    contextSource={
+                      selectedFile()
+                        ? { kind: "commit", oid: det().oid, filePath: selectedFile()! }
+                        : null
+                    }
+                    blameRev={det().oid}
+                  />
                 </div>
               </div>
             )}

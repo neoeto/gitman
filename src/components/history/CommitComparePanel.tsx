@@ -434,7 +434,19 @@ export function CommitComparePanel(props: CommitComparePanelProps) {
 
       {/* Right: Hunk Diff Viewer */}
       <div class="min-w-0 flex-1">
-        <HunkDiffViewer diff={props.fileDiff} blameRev={blameRev()} />
+        <HunkDiffViewer
+          diff={props.fileDiff}
+          contextSource={
+            props.comparison && props.selectedFile
+              ? {
+                  kind: "compare",
+                  targetOid: props.comparison.target.oid,
+                  filePath: props.selectedFile.path,
+                }
+              : null
+          }
+          blameRev={blameRev()}
+        />
       </div>
     </div>
   );

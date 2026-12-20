@@ -1,5 +1,7 @@
 use crate::error::AppResult;
-use crate::git::ops_status::{self, RecentCommitMessage};
+use crate::git::ops_status::{
+    self, DiffContextResponse, DiffContextSource, LineRangeRequest, RecentCommitMessage,
+};
 use crate::git::parse::{ParsedDiff, RepoStatus};
 use crate::state::AppState;
 use std::path::Path;
@@ -106,6 +108,17 @@ pub async fn get_commit_file_diff(
         context_lines,
     )
     .await
+}
+
+#[tauri::command]
+pub async fn get_diff_context_lines(
+    state: State<'_, AppState>,
+    repo_path: String,
+    source: DiffContextSource,
+    ranges: Vec<LineRangeRequest>,
+) -> AppResult<DiffContextResponse> {
+    let runner = state.runner()?;
+    ops_status::get_diff_context_lines(&runner, Path::new(&repo_path), &source, &ranges).await
 }
 
 #[tauri::command]

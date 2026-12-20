@@ -7,6 +7,8 @@ import type {
   CommitDetail,
   CompareMode,
   ConflictContent,
+  DiffContextResponse,
+  DiffContextSource,
   DiscoveredRepo,
   DropCommitsResult,
   EditCommitMessageInfo,
@@ -20,6 +22,7 @@ import type {
   ImportedBackgroundImage,
   ImportRepoItem,
   OperationState,
+  LineRangeRequest,
   ParsedDiff,
   Preferences,
   RebaseStep,
@@ -161,6 +164,16 @@ export const ipc = {
       filePath,
       ignoreWhitespace,
       contextLines,
+    }),
+  getDiffContextLines: (
+    repoPath: string,
+    source: DiffContextSource,
+    ranges: LineRangeRequest[]
+  ) =>
+    invoke<DiffContextResponse>("get_diff_context_lines", {
+      repoPath,
+      source,
+      ranges,
     }),
   applyHunkOrLines: (
     repoPath: string,

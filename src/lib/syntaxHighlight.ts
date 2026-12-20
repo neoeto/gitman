@@ -345,3 +345,152 @@ export function highlightDiffHunks(
     });
   });
 }
+
+export interface ExpandedContextChunkLine {
+  oldNo: number;
+  newNo: number;
+  content: string;
+}
+
+export interface ExpandedGapChunk {
+  topLines: ExpandedContextChunkLine[];
+  bottomLines: ExpandedContextChunkLine[];
+  fullyExpanded: boolean;
+}
+
+export interface HighlightedDiffWithContext {
+  hunkTokens: HighlightToken[][][];
+  contextTokens: Map<number, HighlightToken[]>;
+}
+
+/**
+ * Highlights diff hunks together with any expanded context lines by grouping
+ * contiguous visible regions (joined seamlessly when a gap is fully expanded)
+ * so multi-line strings/comments stay accurately highlighted across hunk boundaries.
+ */
+export function highlightDiffWithContext(
+  hunks: DiffHunk[],
+  gaps: ExpandedGapChunk[],
+  language: Language | null
+): HighlightedDiffWithContext {
+  const contextTokens = new Map<number, HighlightToken[]>();
+  const plain = (text: string): HighlightToken[] =>
+    text.length > 0 ? [{ text, cls: "" }] : [];
+
+  if (!language) {
+    const hunkTokens = hunks.map((hunk) => hunk.lines.map((line) => plain(line.content)));
+    for (const gap of gaps) {
+      for (const l of gap.topLines) contextTokens.set(l.newNo, plain(l.content));
+      for (const l of gap.bottomLines) contextTokens.set(l.newNo, plain(l.content));
+    }
+    return { hunkTokens, contextTokens };
+  }
+
+  type SegItem =
+    | { type: "ctx"; line: ExpandedContextChunkLine }
+    | { type: "hunk"; hIdx: number; lIdx: number; kind: string; content: string };
+
+  const segments: SegItem[][] = [];
+  let current: SegItem[] = [];
+
+  const flush = () => {
+    if (current.length > 0) {
+      segments.push(current);
+      current = [];
+    }
+  };
+
+  // Head gap (before hunk 0)
+  const headGap = gaps[0];
+  if (headGap) {
+    for (const l of headGap.topLines) current.push({ type: "ctx", line: l });
+    for (const l of headGap.bottomLines) current.push({ type: "ctx", line: l });
+  }
+
+  for (let hIdx = 0; hIdx < hunks.length; hIdx++) {
+    const hunk = hunks[hIdx];
+    for (let lIdx = 0; lIdx < hunk.lines.length; lIdx++) {
+      const line = hunk.lines[lIdx];
+      current.push({ type: "hunk", hIdx, lIdx, kind: line.kind, content: line.content });
+    }
+
+    const nextGap = gaps[hIdx + 1];
+    if (!nextGap) continue;
+
+    for (const l of nextGap.topLines) {
+      current.push({ type: "ctx", line: l });
+    }
+
+    if (hIdx + 1 < hunks.length) {
+      if (nextGap.fullyExpanded) {
+        for (const l of nextGap.bottomLines) {
+          current.push({ type: "ctx", line: l });
+        }
+      } else {
+        flush();
+        for (const l of nextGap.bottomLines) {
+          current.push({ type: "ctx", line: l });
+        }
+      }
+    } else {
+      for (const l of nextGap.bottomLines) {
+        current.push({ type: "ctx", line: l });
+      }
+    }
+  }
+  flush();
+
+  const hunkTokens: HighlightToken[][][] = hunks.map((hunk) =>
+    new Array(hunk.lines.length)
+  );
+
+  for (const seg of segments) {
+    const oldLines: string[] = [];
+    const newLines: string[] = [];
+    for (const item of seg) {
+      if (item.type === "ctx") {
+        oldLines.push(item.line.content);
+        newLines.push(item.line.content);
+      } else if (item.kind === "del") {
+        oldLines.push(item.content);
+      } else if (item.kind === "add") {
+        newLines.push(item.content);
+      } else if (item.kind === "context") {
+        oldLines.push(item.content);
+        newLines.push(item.content);
+      }
+    }
+
+    const oldHighlighted =
+      oldLines.length > 0 ? highlightCodeLines(oldLines.join("\n"), language) : [];
+    const newHighlighted =
+      newLines.length > 0 ? highlightCodeLines(newLines.join("\n"), language) : [];
+
+    let oldCursor = 0;
+    let newCursor = 0;
+
+    for (const item of seg) {
+      if (item.type === "ctx") {
+        oldCursor++;
+        contextTokens.set(
+          item.line.newNo,
+          newHighlighted[newCursor++] ?? plain(item.line.content)
+        );
+      } else if (item.kind === "del") {
+        hunkTokens[item.hIdx][item.lIdx] =
+          oldHighlighted[oldCursor++] ?? plain(item.content);
+      } else if (item.kind === "add") {
+        hunkTokens[item.hIdx][item.lIdx] =
+          newHighlighted[newCursor++] ?? plain(item.content);
+      } else if (item.kind === "context") {
+        oldCursor++;
+        hunkTokens[item.hIdx][item.lIdx] =
+          newHighlighted[newCursor++] ?? plain(item.content);
+      } else {
+        hunkTokens[item.hIdx][item.lIdx] = plain(item.content);
+      }
+    }
+  }
+
+  return { hunkTokens, contextTokens };
+}

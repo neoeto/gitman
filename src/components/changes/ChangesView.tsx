@@ -1349,6 +1349,14 @@ export function ChangesView() {
       <div class="min-w-0 flex-1">
         <HunkDiffViewer
           diff={diff()}
+          contextSource={
+            selected() && !selected()!.entry.untracked
+              ? {
+                  kind: selected()!.staged ? "stagedIndex" : "workingTree",
+                  filePath: selected()!.entry.path,
+                }
+              : null
+          }
           interactive={!!selected() && !selected()?.entry.untracked}
           staged={selected()?.staged}
           onHunkAction={(h, l, act) => void handleHunkAction(h, l, act)}

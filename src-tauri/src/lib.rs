@@ -67,6 +67,7 @@ pub fn run() {
             commands::status::discard_files,
             commands::status::get_file_diff,
             commands::status::get_commit_file_diff,
+            commands::status::get_diff_context_lines,
             commands::status::apply_hunk_or_lines,
             commands::status::commit_changes,
             commands::status::get_last_commit_message,
