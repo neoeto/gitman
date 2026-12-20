@@ -133,6 +133,8 @@ pub fn is_write_git_command(args: &[String]) -> bool {
         "remote" => !matches!(args.get(1).map(String::as_str), None | Some("-v")),
         "stash" => !matches!(args.get(1).map(String::as_str), Some("list") | Some("show")),
         "worktree" => !matches!(args.get(1).map(String::as_str), Some("list")),
+        "submodule" => !matches!(args.get(1).map(String::as_str), Some("status") | None),
+        "bisect" => !matches!(args.get(1).map(String::as_str), Some("log") | Some("view")),
         "config" => args.len() >= 3 && !args.iter().any(|a| a == "--get" || a == "--list" || a == "--bool"),
         _ => false,
     }

@@ -1,10 +1,13 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import {
   Archive,
+  Boxes,
   Check,
   ChevronRight,
   Cloud,
   Copy,
+  Download,
+  ExternalLink,
   Eye,
   FolderGit2,
   FolderOpen,
@@ -15,6 +18,7 @@ import {
   Globe,
   History,
   Layers,
+  Link2,
   Lock,
   PanelLeftClose,
   Pencil,
@@ -29,7 +33,7 @@ import {
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
-import type { RefItem, RepoEntry, StashItem } from "@/lib/types";
+import type { RefItem, RepoEntry, StashItem, SubmoduleInfo } from "@/lib/types";
 import {
   activeRepoPath,
   busyTask,
@@ -44,6 +48,7 @@ import {
   repos,
   runWithProgress,
   setActiveView,
+  setAddSubmoduleModalOpen,
   setAddWtModalOpen,
   setCloneModalOpen,
   setHistoryScope,
@@ -52,6 +57,7 @@ import {
   setSidebarCollapsed,
   setStashPreviewTarget,
   stashes,
+  submodules,
   t,
   worktrees,
 } from "@/stores/appStore";
@@ -70,6 +76,7 @@ export function Sidebar() {
   const [openRemote, setOpenRemote] = createSignal(false);
   const [openTags, setOpenTags] = createSignal(false);
   const [openStashes, setOpenStashes] = createSignal(false);
+  const [openSubmodules, setOpenSubmodules] = createSignal(false);
   const [openRemotes, setOpenRemotes] = createSignal(false);
   const [newBranchName, setNewBranchName] = createSignal<string | null>(null);
   const [newTagName, setNewTagName] = createSignal<string | null>(null);
@@ -87,7 +94,8 @@ export function Sidebar() {
   type SidebarMenuState =
     | { kind: "repo"; repo: RepoEntry; x: number; y: number }
     | { kind: "ref"; refItem: RefItem; x: number; y: number }
-    | { kind: "stash"; stash: StashItem; x: number; y: number };
+    | { kind: "stash"; stash: StashItem; x: number; y: number }
+    | { kind: "submodule"; sub: SubmoduleInfo; x: number; y: number };
 
   const [sidebarMenu, setSidebarMenu] = createSignal<SidebarMenuState | null>(null);
 
@@ -256,6 +264,49 @@ export function Sidebar() {
     }
   };
 
+  const handleUpdateSubmodules = (sub?: SubmoduleInfo, remote = false) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const label = sub
+      ? `${remote ? t("submoduleUpdateRemote") : t("submoduleUpdate")} (${sub.path})`
+      : t("submoduleUpdateAll");
+    void runWithProgress(label, (jobId, push) =>
+      ipc.updateSubmodules(jobId, p, sub?.path ?? null, true, true, remote, push)
+    );
+  };
+
+  const handleSyncSubmodules = async (sub?: SubmoduleInfo) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    try {
+      const msg = await ipc.syncSubmodules(p, sub?.path ?? null, true);
+      notify("success", msg || t("submoduleSynced"));
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleDeinitSubmodule = async (sub: SubmoduleInfo) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    const ok = await confirmDialog({
+      title: t("submoduleDeinitConfirmTitle"),
+      description: t("submoduleDeinitConfirmDesc"),
+      detail: sub.path,
+      confirmLabel: t("submoduleDeinit"),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await ipc.deinitSubmodule(p, sub.path, true);
+      notify("success", `Deinitialized ${sub.path}`);
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
   const openSidebarContextMenu = (state: SidebarMenuState, e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -271,6 +322,15 @@ export function Sidebar() {
     }
     if (m.kind === "stash") {
       return { badge: m.stash.refName, title: m.stash.message };
+    }
+    if (m.kind === "submodule") {
+      const badgeColor =
+        m.sub.state === "conflict"
+          ? "var(--danger)"
+          : m.sub.state === "modified" || m.sub.state === "uninitialized"
+          ? "var(--warning)"
+          : "var(--accent)";
+      return { badge: "SUBMODULE", badgeColor, title: m.sub.path };
     }
     const r = m.refItem;
     return {
@@ -363,6 +423,84 @@ export function Sidebar() {
           onSelect: () => void handleDropStash(st),
         },
       ];
+    }
+
+    if (m.kind === "submodule") {
+      const sub = m.sub;
+      const items: ContextMenuEntry[] = [];
+      if (sub.initialized) {
+        items.push({
+          kind: "item",
+          label: t("submoduleOpenInTab"),
+          icon: <ExternalLink size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: () => void openPathAsTab(sub.fullPath),
+        });
+      }
+      items.push(
+        {
+          kind: "item",
+          label: t("submoduleUpdate"),
+          icon: <Download size={13} style={{ color: !sub.initialized ? "var(--accent)" : undefined }} />,
+          accent: !sub.initialized,
+          disabled: !!busyTask(),
+          onSelect: () => handleUpdateSubmodules(sub, false),
+        },
+        {
+          kind: "item",
+          label: t("submoduleUpdateRemote"),
+          icon: <RefreshCw size={13} class="opacity-75" />,
+          disabled: !!busyTask(),
+          onSelect: () => handleUpdateSubmodules(sub, true),
+        },
+        {
+          kind: "item",
+          label: t("submoduleSync"),
+          icon: <Link2 size={13} class="opacity-75" />,
+          onSelect: () => void handleSyncSubmodules(sub),
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("revealInFinder"),
+          icon: <FolderOpen size={13} class="opacity-75" />,
+          onSelect: () => void ipc.revealInFileManager(p, sub.path).catch(handleError),
+        },
+        {
+          kind: "item",
+          label: t("copyFullPath"),
+          icon: <Copy size={13} class="opacity-75" />,
+          onSelect: () => {
+            void navigator.clipboard.writeText(sub.fullPath);
+            notify("info", `${t("copiedToClipboard")}: ${sub.fullPath}`);
+          },
+        }
+      );
+      if (sub.url) {
+        const subUrl = sub.url;
+        items.push({
+          kind: "item",
+          label: t("submoduleCopyUrl"),
+          icon: <Copy size={13} class="opacity-75" />,
+          onSelect: () => {
+            void navigator.clipboard.writeText(subUrl);
+            notify("info", `${t("copiedToClipboard")}: ${subUrl}`);
+          },
+        });
+      }
+      if (sub.initialized) {
+        items.push(
+          { kind: "separator" },
+          {
+            kind: "item",
+            label: t("submoduleDeinit"),
+            icon: <Trash2 size={13} />,
+            danger: true,
+            onSelect: () => void handleDeinitSubmodule(sub),
+          }
+        );
+      }
+      return items;
     }
 
     const r = m.refItem;
@@ -1148,6 +1286,180 @@ export function Sidebar() {
                     );
                   }}
                 </For>
+              </div>
+            </Show>
+          </div>
+
+          {/* Submodules */}
+          <div>
+            <div class={sectionBtnClass} onClick={() => setOpenSubmodules((v) => !v)}>
+              <span class="flex items-center gap-1">
+                <ChevronRight size={12} class={`chevron-rot ${openSubmodules() ? "open" : ""}`} />
+                {t("submodules")} ({submodules().length})
+              </span>
+              <div class="flex items-center gap-0.5">
+                <Show when={submodules().length > 0}>
+                  <button
+                    class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                    disabled={!!busyTask()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleSyncSubmodules();
+                    }}
+                    title={t("submoduleSyncAll")}
+                  >
+                    <Link2 size={11.5} />
+                  </button>
+                  <button
+                    class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                    disabled={!!busyTask()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleUpdateSubmodules(undefined, false);
+                    }}
+                    title={t("submoduleUpdateAll")}
+                  >
+                    <RefreshCw size={11.5} />
+                  </button>
+                </Show>
+                <button
+                  class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenSubmodules(true);
+                    setAddSubmoduleModalOpen(true);
+                  }}
+                  title={t("addSubmodule")}
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+            </div>
+            <Show when={openSubmodules()}>
+              <div class="accordion-enter mt-0.5 space-y-0.5">
+                <Show
+                  when={submodules().length > 0}
+                  fallback={
+                    <button
+                      class="w-full rounded-lg px-2 py-1.5 text-left text-[11px] text-[var(--text-muted)] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                      onClick={() => setAddSubmoduleModalOpen(true)}
+                    >
+                      + {t("addSubmodule")}
+                    </button>
+                  }
+                >
+                  <For each={submodules()}>
+                    {(sub) => {
+                      const isMenuTarget = () =>
+                        sidebarMenu()?.kind === "submodule" &&
+                        (sidebarMenu() as Extract<SidebarMenuState, { kind: "submodule" }>).sub.path ===
+                          sub.path;
+                      const stateMeta = () => {
+                        switch (sub.state) {
+                          case "uninitialized":
+                            return {
+                              label: t("submoduleStateUninitialized"),
+                              bg: "var(--warning-soft, rgba(245, 158, 11, 0.16))",
+                              color: "var(--warning)",
+                            };
+                          case "modified":
+                            return {
+                              label: t("submoduleStateModified"),
+                              bg: "var(--warning-soft, rgba(245, 158, 11, 0.16))",
+                              color: "var(--warning)",
+                            };
+                          case "conflict":
+                            return {
+                              label: t("submoduleStateConflict"),
+                              bg: "var(--danger-soft)",
+                              color: "var(--danger)",
+                            };
+                          default:
+                            return {
+                              label: sub.shortOid,
+                              bg: "var(--glass-pill-bg)",
+                              color: "var(--text-muted)",
+                            };
+                        }
+                      };
+                      return (
+                        <div
+                          class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
+                          style={{
+                            background: isMenuTarget() ? "var(--glass-pill-hover)" : undefined,
+                            "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
+                          }}
+                          title={`${sub.path}\n${sub.shortOid}${sub.describe ? ` (${sub.describe})` : ""}${
+                            sub.url ? `\n${sub.url}` : ""
+                          }`}
+                          onDblClick={() => {
+                            if (sub.initialized) {
+                              void openPathAsTab(sub.fullPath);
+                            } else {
+                              handleUpdateSubmodules(sub, false);
+                            }
+                          }}
+                          onMouseDown={preventContextMenuSelection}
+                          onContextMenu={(e) =>
+                            openSidebarContextMenu(
+                              { kind: "submodule", sub, x: e.clientX, y: e.clientY },
+                              e
+                            )
+                          }
+                        >
+                          <Boxes
+                            size={12}
+                            class="shrink-0"
+                            style={{
+                              color:
+                                sub.state === "conflict"
+                                  ? "var(--danger)"
+                                  : sub.state === "modified" || sub.state === "uninitialized"
+                                  ? "var(--warning)"
+                                  : "var(--accent)",
+                              opacity: sub.initialized ? 0.9 : 0.55,
+                            }}
+                          />
+                          <span class="truncate flex-1">{sub.path}</span>
+                          <span
+                            class="shrink-0 rounded px-1 py-0.2 text-[9.5px] font-mono group-hover:hidden"
+                            style={{
+                              background: stateMeta().bg,
+                              color: stateMeta().color,
+                            }}
+                          >
+                            {stateMeta().label}
+                          </span>
+                          <div class="hidden group-hover:flex shrink-0 items-center gap-0.5">
+                            <Show when={sub.initialized}>
+                              <button
+                                class="rounded p-0.5 text-[var(--accent)] hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                                title={t("submoduleOpenInTab")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void openPathAsTab(sub.fullPath);
+                                }}
+                              >
+                                <ExternalLink size={11} />
+                              </button>
+                            </Show>
+                            <button
+                              class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                              title={t("submoduleUpdate")}
+                              disabled={!!busyTask()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleUpdateSubmodules(sub, false);
+                              }}
+                            >
+                              <Download size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </Show>
               </div>
             </Show>
           </div>

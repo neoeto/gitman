@@ -6,6 +6,7 @@ pub mod ops_conflict;
 pub mod ops_rebase;
 pub mod ops_refs;
 pub mod ops_status;
+pub mod ops_submodule;
 pub mod ops_worktree;
 pub mod parse;
 pub mod runner;

@@ -31,6 +31,7 @@ import type {
   SquashCommitsResult,
   StashFileChange,
   StashItem,
+  SubmoduleInfo,
   TabEntry,
   WorkspaceConfig,
   WorktreeInfo,
@@ -380,6 +381,48 @@ export const ipc = {
   pruneWorktrees: (repoPath: string) => invoke<string>("prune_worktrees", { repoPath }),
   repairWorktrees: (repoPath: string, paths: string[]) =>
     invoke<string>("repair_worktrees", { repoPath, paths }),
+
+  // Submodules
+  listSubmodules: (repoPath: string) =>
+    invoke<SubmoduleInfo[]>("list_submodules", { repoPath }),
+  updateSubmodules: (
+    jobId: string,
+    repoPath: string,
+    path: string | null,
+    init: boolean,
+    recursive: boolean,
+    remote: boolean,
+    onLine?: (line: string) => void
+  ) =>
+    invoke<void>("update_submodules", {
+      jobId,
+      repoPath,
+      path,
+      init,
+      recursive,
+      remote,
+      onProgress: makeChannel(onLine),
+    }),
+  syncSubmodules: (repoPath: string, path: string | null, recursive: boolean) =>
+    invoke<string>("sync_submodules", { repoPath, path, recursive }),
+  deinitSubmodule: (repoPath: string, path: string, force: boolean) =>
+    invoke<string>("deinit_submodule", { repoPath, path, force }),
+  addSubmodule: (
+    jobId: string,
+    repoPath: string,
+    url: string,
+    path: string | null,
+    branch: string | null,
+    onLine?: (line: string) => void
+  ) =>
+    invoke<void>("add_submodule", {
+      jobId,
+      repoPath,
+      url,
+      path,
+      branch,
+      onProgress: makeChannel(onLine),
+    }),
 
   // Conflicts & operations
   getOperationState: (repoPath: string) =>

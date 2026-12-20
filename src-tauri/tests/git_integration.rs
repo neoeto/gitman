@@ -15,6 +15,9 @@ use gitman_lib::git::ops_refs::{
 use gitman_lib::git::ops_status::{
     commit, get_commit_template, get_recent_commit_messages, get_status, stage_all,
 };
+use gitman_lib::git::ops_submodule::{
+    deinit_submodule, list_submodules, sync_submodules, update_submodules_stream,
+};
 use gitman_lib::git::ops_worktree::{add_worktree, list_worktrees, lock_worktree, prune_worktrees, remove_worktree, unlock_worktree};
 use gitman_lib::git::runner::GitRunner;
 use gitman_lib::error::AppError;
@@ -1056,4 +1059,103 @@ async fn visual_bisect_locates_culprit_and_resets() {
     assert_eq!(sym.trim(), "refs/heads/main");
 
     let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn submodule_list_deinit_update_and_sync() {
+    let sub_origin = temp_repo_dir("sub-origin");
+    let main_repo = temp_repo_dir("sub-main");
+
+    let runner = init_repo_with_commit(&sub_origin).await;
+    let _ = init_repo_with_commit(&main_repo).await;
+
+    // No .gitmodules yet -> empty list
+    assert!(list_submodules(&runner, &main_repo).await.unwrap().is_empty());
+
+    // Allow local file transport only inside this isolated test repo
+    runner
+        .run_args(
+            &main_repo,
+            vec!["config".into(), "--local".into(), "protocol.file.allow".into(), "always".into()],
+        )
+        .await
+        .unwrap();
+
+    // Add submodule via git CLI
+    let sub_url = sub_origin.to_string_lossy().to_string();
+    runner
+        .run_args(
+            &main_repo,
+            vec![
+                "-c".into(),
+                "protocol.file.allow=always".into(),
+                "submodule".into(),
+                "add".into(),
+                sub_url.clone(),
+                "libs/sub".into(),
+            ],
+        )
+        .await
+        .unwrap();
+    commit(&runner, &main_repo, "add submodule libs/sub", false, false, true)
+        .await
+        .unwrap();
+
+    // 1. Clean initialized submodule
+    let list = list_submodules(&runner, &main_repo).await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].path, "libs/sub");
+    assert_eq!(list[0].state, "clean");
+    assert!(list[0].initialized);
+    assert_eq!(list[0].url.as_deref(), Some(sub_url.as_str()));
+
+    // 2. Deinit -> becomes uninitialized
+    deinit_submodule(&runner, &main_repo, "libs/sub", true)
+        .await
+        .unwrap();
+    let list_after_deinit = list_submodules(&runner, &main_repo).await.unwrap();
+    assert_eq!(list_after_deinit.len(), 1);
+    assert_eq!(list_after_deinit[0].state, "uninitialized");
+    assert!(!list_after_deinit[0].initialized);
+
+    // 3. Sync + Update --init --recursive -> becomes clean & initialized again
+    let _ = sync_submodules(&runner, &main_repo, None, true).await.unwrap();
+    update_submodules_stream(
+        &runner,
+        &main_repo,
+        Some("libs/sub"),
+        true,
+        true,
+        false,
+        None,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let list_reinit = list_submodules(&runner, &main_repo).await.unwrap();
+    assert_eq!(list_reinit[0].state, "clean");
+    assert!(list_reinit[0].initialized);
+
+    // 4. Advance commit inside submodule -> becomes modified (+)
+    let sub_workdir = main_repo.join("libs/sub");
+    runner
+        .run_args(&sub_workdir, vec!["config".into(), "user.name".into(), "GitMan Test".into()])
+        .await
+        .unwrap();
+    runner
+        .run_args(&sub_workdir, vec!["config".into(), "user.email".into(), "test@marchingtech.dev".into()])
+        .await
+        .unwrap();
+    std::fs::write(sub_workdir.join("extra.txt"), "changed\n").unwrap();
+    stage_all(&runner, &sub_workdir).await.unwrap();
+    commit(&runner, &sub_workdir, "sub local commit", false, false, true)
+        .await
+        .unwrap();
+
+    let list_modified = list_submodules(&runner, &main_repo).await.unwrap();
+    assert_eq!(list_modified[0].state, "modified");
+    assert!(list_modified[0].initialized);
+
+    let _ = std::fs::remove_dir_all(&main_repo);
+    let _ = std::fs::remove_dir_all(&sub_origin);
 }

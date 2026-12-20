@@ -420,3 +420,16 @@ export interface GitLogEntry {
   stderr: string;
   isWrite: boolean;
 }
+
+export interface SubmoduleInfo {
+  name: string;
+  path: string;
+  fullPath: string;
+  url: string | null;
+  branch: string | null;
+  oid: string;
+  shortOid: string;
+  describe: string | null;
+  state: "clean" | "uninitialized" | "modified" | "conflict";
+  initialized: boolean;
+}

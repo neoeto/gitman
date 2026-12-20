@@ -21,6 +21,7 @@ import type {
   RepoGroup,
   RepoStatus,
   StashItem,
+  SubmoduleInfo,
   TabEntry,
   WorktreeInfo,
 } from "@/lib/types";
@@ -63,6 +64,7 @@ export const [refs, setRefs] = createSignal<RefItem[]>([]);
 export const [remotes, setRemotes] = createSignal<RemoteInfo[]>([]);
 export const [stashes, setStashes] = createSignal<StashItem[]>([]);
 export const [worktrees, setWorktrees] = createSignal<WorktreeInfo[]>([]);
+export const [submodules, setSubmodules] = createSignal<SubmoduleInfo[]>([]);
 export const [opState, setOpState] = createSignal<OperationState>({
   kind: "none",
   message: null,
@@ -109,6 +111,7 @@ export type RemotesModalState =
   | { mode: "delete"; remoteName: string };
 
 export const [addWtModalOpen, setAddWtModalOpen] = createSignal(false);
+export const [addSubmoduleModalOpen, setAddSubmoduleModalOpen] = createSignal(false);
 export const [remotesModal, setRemotesModal] = createSignal<RemotesModalState>(null);
 export const [rebaseModalOnto, setRebaseModalOnto] = createSignal<string | null>(null);
 export const [blameTarget, setBlameTarget] = createSignal<{ filePath: string; rev?: string | null } | null>(null);
@@ -303,6 +306,7 @@ export async function initApp() {
           settingsOpen() ||
           cloneModalOpen() ||
           addWtModalOpen() ||
+          addSubmoduleModalOpen() ||
           remotesModal() !== null ||
           rebaseModalOnto() !== null ||
           blameTarget() !== null ||
@@ -312,6 +316,7 @@ export async function initApp() {
         setSettingsOpen(false);
         setCloneModalOpen(false);
         setAddWtModalOpen(false);
+        setAddSubmoduleModalOpen(false);
         setRemotesModal(null);
         setRebaseModalOnto(null);
         setBlameTarget(null);
@@ -423,6 +428,7 @@ export async function closeTab(tabId: string) {
     setRemotes([]);
     setStashes([]);
     setWorktrees([]);
+    setSubmodules([]);
     setHistoryRows([]);
   }
 }
@@ -491,6 +497,17 @@ export async function refreshWorktrees(path?: string) {
   }
 }
 
+export async function refreshSubmodules(path?: string) {
+  const p = path ?? activeRepoPath();
+  if (!p) return;
+  try {
+    const list = await ipc.listSubmodules(p);
+    setSubmodules(list);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
 let historyLoadSeq = 0;
 
 export async function loadHistory(reset = true) {
@@ -545,6 +562,7 @@ export async function refreshAllActiveRepo() {
     refreshStatusAndOp(p),
     refreshRefsAndStashes(p),
     refreshWorktrees(p),
+    refreshSubmodules(p),
     loadHistory(true),
   ]);
   if (activeView() === "reflog") {

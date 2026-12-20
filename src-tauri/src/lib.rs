@@ -110,6 +110,12 @@ pub fn run() {
             commands::worktree::move_worktree,
             commands::worktree::prune_worktrees,
             commands::worktree::repair_worktrees,
+            // Submodules
+            commands::submodule::list_submodules,
+            commands::submodule::update_submodules,
+            commands::submodule::sync_submodules,
+            commands::submodule::deinit_submodule,
+            commands::submodule::add_submodule,
             // Conflicts & operations
             commands::conflict::get_operation_state,
             commands::conflict::get_conflict_content,
