@@ -1,7 +1,17 @@
 import { Show } from "solid-js";
-import { Loader2, Sparkles, X } from "lucide-solid";
+import { Loader2, Sparkles, Terminal, X } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
-import { activeRepoPath, busyTask, gitEnv, prefs, repoStatus } from "@/stores/appStore";
+import {
+  activeRepoPath,
+  busyTask,
+  consoleOpen,
+  consoleUnreadErrors,
+  gitEnv,
+  prefs,
+  repoStatus,
+  t,
+  toggleGitConsole,
+} from "@/stores/appStore";
 
 export function StatusBar() {
   return (
@@ -39,6 +49,28 @@ export function StatusBar() {
             </div>
           )}
         </Show>
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded px-1.5 py-[1px] transition-colors cursor-pointer hover:bg-black/5 dark:hover:bg-white/10"
+          style={
+            consoleOpen()
+              ? { background: "var(--accent-soft)", color: "var(--accent)" }
+              : undefined
+          }
+          title={t("gitConsoleHint")}
+          onClick={toggleGitConsole}
+        >
+          <Terminal size={10.5} />
+          <span>{t("gitConsole")}</span>
+          <Show when={consoleUnreadErrors() > 0}>
+            <span
+              class="rounded-full px-1 text-[9.5px] font-bold"
+              style={{ background: "var(--danger)", color: "#fff" }}
+            >
+              {consoleUnreadErrors()}
+            </span>
+          </Show>
+        </button>
         <span class="flex items-center gap-1 capitalize">
           <Sparkles size={10} style={{ color: prefs().glassMode === "liquid" ? "var(--accent)" : undefined }} />
           {prefs().glassMode}

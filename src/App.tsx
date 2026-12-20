@@ -51,6 +51,7 @@ import { CommandPalette } from "@/components/common/CommandPalette";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
 import { SettingsModal } from "@/components/common/SettingsModal";
 import { DialogHost } from "@/components/common/DialogModal";
+import { GitConsoleDrawer } from "@/components/common/GitConsoleDrawer";
 import { ToastHost } from "@/components/common/Toast";
 import {
   clampNumber,
@@ -363,6 +364,8 @@ export default function App() {
           </Show>
         </main>
       </div>
+
+      <GitConsoleDrawer />
 
       <StatusBar />
 

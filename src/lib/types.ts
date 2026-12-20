@@ -388,3 +388,15 @@ export interface RepoChangedEvent {
   statusChanged: boolean;
   worktreesChanged: boolean;
 }
+
+export interface GitLogEntry {
+  id: number;
+  timestamp: number;
+  cwd: string | null;
+  command: string;
+  exitCode: number;
+  durationMs: number;
+  stdout: string;
+  stderr: string;
+  isWrite: boolean;
+}

@@ -9,6 +9,7 @@ import type {
   EditCommitMessageInfo,
   FileHistoryPage,
   GitEnvInfo,
+  GitLogEntry,
   GraphRow,
   HistoryPage,
   HistoryQuery,
@@ -78,6 +79,8 @@ export const ipc = {
     invoke<ImportedBackgroundImage | null>("load_background_image", {
       fileName: fileName ?? null,
     }),
+  getGitCommandLogs: () => invoke<GitLogEntry[]>("get_git_command_logs"),
+  clearGitCommandLogs: () => invoke<void>("clear_git_command_logs"),
 
   // Status & staging
   getStatus: (repoPath: string) => invoke<RepoStatus>("get_status", { repoPath }),

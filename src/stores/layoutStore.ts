@@ -12,6 +12,7 @@ export interface LayoutState {
   conflictBaseDrawerRatio: number;
   conflictPaneWeights: [number, number, number];
   diffSplitRatio: number;
+  consoleHeight: number;
 }
 
 export const LAYOUT_LIMITS = {
@@ -24,6 +25,7 @@ export const LAYOUT_LIMITS = {
   conflictFileListWidth: { min: 160, max: 440 },
   conflictBaseDrawerRatio: { min: 0.12, max: 0.65 },
   diffSplitRatio: { min: 0.2, max: 0.8 },
+  consoleHeight: { min: 130, max: 460 },
 } as const;
 
 export const DEFAULT_LAYOUT: LayoutState = {
@@ -38,6 +40,7 @@ export const DEFAULT_LAYOUT: LayoutState = {
   conflictBaseDrawerRatio: 0.24,
   conflictPaneWeights: [1, 1.15, 1],
   diffSplitRatio: 0.5,
+  consoleHeight: 210,
 };
 
 const STORAGE_KEY = "gitman:layout:v1";
@@ -120,6 +123,7 @@ function sanitizeLayout(raw: unknown): LayoutState {
     ),
     conflictPaneWeights: sanitizePaneWeights(obj.conflictPaneWeights),
     diffSplitRatio: numOr("diffSplitRatio", DEFAULT_LAYOUT.diffSplitRatio),
+    consoleHeight: numOr("consoleHeight", DEFAULT_LAYOUT.consoleHeight),
   };
 }
 
@@ -149,6 +153,7 @@ export function persistLayout() {
       conflictBaseDrawerRatio: layout.conflictBaseDrawerRatio,
       conflictPaneWeights: [...layout.conflictPaneWeights] as [number, number, number],
       diffSplitRatio: layout.diffSplitRatio,
+      consoleHeight: layout.consoleHeight,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
   } catch {

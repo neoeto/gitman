@@ -22,6 +22,10 @@ pub fn run() {
                 apply_window_glass(&win, &init_prefs.glass_mode, &init_prefs.theme);
             }
             let handle = app.handle().clone();
+            {
+                let state = handle.state::<AppState>();
+                state.cmd_log.attach_app_handle(handle.clone());
+            }
             std::thread::spawn(move || {
                 let state = handle.state::<AppState>();
                 state.enrich_git_env_async();
@@ -45,6 +49,8 @@ pub fn run() {
             commands::workspace::cancel_job,
             commands::workspace::import_background_image,
             commands::workspace::load_background_image,
+            commands::workspace::get_git_command_logs,
+            commands::workspace::clear_git_command_logs,
             // Status, staging, diff, commit
             commands::status::get_status,
             commands::status::stage_files,

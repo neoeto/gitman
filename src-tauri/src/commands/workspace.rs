@@ -402,6 +402,18 @@ pub fn load_background_image(
     }))
 }
 
+#[tauri::command]
+pub fn get_git_command_logs(
+    state: State<'_, AppState>,
+) -> Vec<crate::git::runner::GitLogEntry> {
+    state.cmd_log.list()
+}
+
+#[tauri::command]
+pub fn clear_git_command_logs(state: State<'_, AppState>) {
+    state.cmd_log.clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::{encode_base64, is_safe_filename};

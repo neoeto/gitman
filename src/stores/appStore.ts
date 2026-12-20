@@ -5,6 +5,7 @@ import { tr, type I18nKey } from "@/lib/i18n";
 import type {
   AppErrorPayload,
   GitEnvInfo,
+  GitLogEntry,
   GraphRow,
   HistorySearchMode,
   ImportedBackgroundImage,
@@ -110,6 +111,21 @@ export const [compareRequest, setCompareRequest] = createSignal<CompareRequest |
 export const [activeConflictFile, setActiveConflictFile] = createSignal<string | null>(null);
 export const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
 export const [conflictMaximized, setConflictMaximized] = createSignal(false);
+export const [consoleOpen, setConsoleOpen] = createSignal(false);
+export const [gitLogs, setGitLogs] = createSignal<GitLogEntry[]>([]);
+export const [consoleUnreadErrors, setConsoleUnreadErrors] = createSignal(0);
+
+export function toggleGitConsole() {
+  const next = !consoleOpen();
+  setConsoleOpen(next);
+  if (next) setConsoleUnreadErrors(0);
+}
+
+export async function clearGitLogs() {
+  await ipc.clearGitCommandLogs().catch(() => {});
+  setGitLogs([]);
+  setConsoleUnreadErrors(0);
+}
 
 let compareReqSeq = 1;
 export function openCommitCompare(baseRev?: string, targetRev?: string) {
@@ -263,6 +279,9 @@ export async function initApp() {
       } else if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
         e.preventDefault();
         setSidebarCollapsed((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        toggleGitConsole();
       } else if (e.key === "Escape") {
         const hadModal =
           paletteOpen() ||
@@ -286,6 +305,19 @@ export async function initApp() {
         if (!hadModal && conflictMaximized()) {
           setConflictMaximized(false);
         }
+      }
+    });
+
+    // Live Git command execution log stream
+    void ipc
+      .getGitCommandLogs()
+      .then((initial) => setGitLogs(initial))
+      .catch(() => {});
+    await listen<GitLogEntry>("git-command-log", (ev) => {
+      const entry = ev.payload;
+      setGitLogs((prev) => [...prev.slice(-199), entry]);
+      if (entry.exitCode !== 0 && !consoleOpen()) {
+        setConsoleUnreadErrors((c) => c + 1);
       }
     });
 

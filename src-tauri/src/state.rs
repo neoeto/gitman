@@ -5,7 +5,7 @@ use crate::git::env::{
     resolve_base_path, GitEnvInfo,
 };
 use crate::git::locks::LockRegistry;
-use crate::git::runner::GitRunner;
+use crate::git::runner::{GitCommandLog, GitRunner};
 use crate::git::watch::RepoWatcher;
 use dashmap::DashMap;
 use lru::LruCache;
@@ -21,6 +21,7 @@ pub struct AppState {
     pub diff_cache: Mutex<LruCache<String, String>>,
     pub watcher: Mutex<Option<RepoWatcher>>,
     pub active_jobs: DashMap<String, CancellationToken>,
+    pub cmd_log: Arc<GitCommandLog>,
 }
 
 impl AppState {
@@ -36,6 +37,7 @@ impl AppState {
             diff_cache: Mutex::new(LruCache::new(NonZeroUsize::new(64).unwrap())),
             watcher: Mutex::new(None),
             active_jobs: DashMap::new(),
+            cmd_log: Arc::new(GitCommandLog::new()),
         })
     }
 
@@ -71,11 +73,11 @@ impl AppState {
 
     pub fn runner(&self) -> AppResult<GitRunner> {
         if let Some(ref info) = *self.git_env.read().unwrap() {
-            return Ok(GitRunner::new(info));
+            return Ok(GitRunner::with_log(info, self.cmd_log.clone()));
         }
         let custom = self.config.read().unwrap().preferences.custom_git_path.clone();
         let info = discover_git(custom.as_deref())?;
-        let runner = GitRunner::new(&info);
+        let runner = GitRunner::with_log(&info, self.cmd_log.clone());
         *self.git_env.write().unwrap() = Some(info);
         Ok(runner)
     }
