@@ -9,7 +9,10 @@ import {
   Layers,
   Pencil,
   RotateCcw,
+  SkipForward,
   Tag,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Undo2,
 } from "lucide-solid";
@@ -47,6 +50,8 @@ interface CommitContextMenuProps {
   onBatchCherryPick: (rows: GraphRow[]) => void;
   onCompareTwo: (base: GraphRow, target: GraphRow) => void;
   onCopySelectedHashes: (rows: GraphRow[]) => void;
+  bisectActive: boolean;
+  onBisectMark: (row: GraphRow, action: "good" | "bad" | "skip") => void;
 }
 
 export function CommitContextMenu(props: CommitContextMenuProps) {
@@ -186,6 +191,31 @@ export function CommitContextMenu(props: CommitContextMenuProps) {
         icon: <Layers size={13} class="opacity-75" />,
         onSelect: () => props.onInteractiveRebase(row),
       },
+      { kind: "separator" },
+      {
+        kind: "item",
+        label: t("bisectMarkBad"),
+        icon: <ThumbsDown size={13} style={{ color: "var(--danger)" }} />,
+        onSelect: () => props.onBisectMark(row, "bad"),
+      },
+      {
+        kind: "item",
+        label: t("bisectMarkGood"),
+        icon: <ThumbsUp size={13} style={{ color: "var(--success)" }} />,
+        onSelect: () => props.onBisectMark(row, "good"),
+      }
+    );
+
+    if (props.bisectActive) {
+      items.push({
+        kind: "item",
+        label: t("bisectMarkSkip"),
+        icon: <SkipForward size={13} style={{ color: "var(--warning)" }} />,
+        onSelect: () => props.onBisectMark(row, "skip"),
+      });
+    }
+
+    items.push(
       { kind: "separator" },
       {
         kind: "item",

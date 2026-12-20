@@ -1417,6 +1417,282 @@ pub async fn apply_patch(
     Ok(combined)
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BisectState {
+    pub active: bool,
+    pub start_branch: Option<String>,
+    pub current_oid: Option<String>,
+    pub current_short_oid: Option<String>,
+    pub current_summary: Option<String>,
+    pub bad_oid: Option<String>,
+    pub good_oids: Vec<String>,
+    pub skip_oids: Vec<String>,
+    pub remaining_commits: Option<usize>,
+    pub remaining_steps: Option<usize>,
+    pub culprit_oid: Option<String>,
+    pub culprit_summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BisectActionResult {
+    pub output: String,
+    pub state: BisectState,
+}
+
+fn extract_bisect_culprit_oid(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if let Some(prefix) = trimmed.strip_suffix(" is the first bad commit") {
+            let oid = prefix.trim();
+            if oid.len() >= 7 && oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Some(oid.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub async fn get_bisect_state(
+    runner: &GitRunner,
+    repo_path: &Path,
+) -> AppResult<BisectState> {
+    let Ok(dirs) = crate::git::gix_reader::inspect_repo_dirs(repo_path) else {
+        return Ok(BisectState::default());
+    };
+    let gd = dirs.git_dir;
+    if !gd.join("BISECT_LOG").exists() {
+        return Ok(BisectState::default());
+    }
+
+    let start_branch = std::fs::read_to_string(gd.join("BISECT_START"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let head_info = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec![
+                "log".into(),
+                "-1".into(),
+                "--format=%H%x1f%h%x1f%s".into(),
+                "HEAD".into(),
+            ],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await
+        .ok()
+        .filter(|o| o.code == 0)
+        .map(|o| o.stdout_str());
+
+    let (current_oid, current_short_oid, current_summary) = if let Some(raw) = head_info {
+        let f: Vec<&str> = raw.trim_end_matches('\n').splitn(3, '\x1f').collect();
+        if f.len() >= 3 {
+            (
+                Some(f[0].to_string()),
+                Some(f[1].to_string()),
+                Some(f[2].to_string()),
+            )
+        } else {
+            (None, None, None)
+        }
+    } else {
+        (None, None, None)
+    };
+
+    let mut bad_oid: Option<String> = None;
+    let mut good_oids: Vec<String> = Vec::new();
+    let mut skip_oids: Vec<String> = Vec::new();
+
+    if let Ok(refs_out) = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec![
+                "for-each-ref".into(),
+                "--format=%(refname:short)%x1f%(objectname)".into(),
+                "refs/bisect".into(),
+            ],
+            non_interactive: true,
+            allow_nonzero: true,
+            ..Default::default()
+        })
+        .await
+    {
+        if refs_out.code == 0 {
+            for line in refs_out.stdout_str().lines() {
+                let mut parts = line.splitn(2, '\x1f');
+                let Some(name) = parts.next() else { continue };
+                let Some(oid) = parts.next() else { continue };
+                let oid_s = oid.trim().to_string();
+                if name == "bisect/bad" {
+                    bad_oid = Some(oid_s);
+                } else if name.starts_with("bisect/good-") {
+                    good_oids.push(oid_s);
+                } else if name.starts_with("bisect/skip-") {
+                    skip_oids.push(oid_s);
+                }
+            }
+        }
+    }
+
+    let mut remaining_commits = None;
+    let mut remaining_steps = None;
+    let mut culprit_oid = None;
+    let mut culprit_summary = None;
+
+    if let Some(ref bad) = bad_oid {
+        if !good_oids.is_empty() {
+            let mut count_args = vec!["rev-list".into(), "--count".into(), bad.clone(), "--not".into()];
+            count_args.extend(good_oids.iter().cloned());
+            if let Ok(cnt_out) = runner
+                .run(RunOptions {
+                    cwd: Some(repo_path),
+                    args: count_args,
+                    non_interactive: true,
+                    allow_nonzero: true,
+                    ..Default::default()
+                })
+                .await
+            {
+                if cnt_out.code == 0 {
+                    if let Ok(total) = cnt_out.stdout_str().trim().parse::<usize>() {
+                        let rem = total.saturating_sub(1); // excludes bad itself
+                        remaining_commits = Some(rem);
+                        let steps = if rem <= 1 {
+                            0
+                        } else {
+                            (rem as f64).log2().ceil() as usize
+                        };
+                        remaining_steps = Some(steps);
+                        // When rem == 0, bad itself is the sole remaining commit (culprit!)
+                        if rem == 0 {
+                            culprit_oid = Some(bad.clone());
+                            if let Ok(s_out) = runner
+                                .run_args(
+                                    repo_path,
+                                    vec!["log".into(), "-1".into(), "--format=%s".into(), bad.clone()],
+                                )
+                                .await
+                            {
+                                culprit_summary = Some(s_out.stdout_str().trim().to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(BisectState {
+        active: true,
+        start_branch,
+        current_oid,
+        current_short_oid,
+        current_summary,
+        bad_oid,
+        good_oids,
+        skip_oids,
+        remaining_commits,
+        remaining_steps,
+        culprit_oid,
+        culprit_summary,
+    })
+}
+
+pub async fn bisect_action(
+    runner: &GitRunner,
+    repo_path: &Path,
+    action: &str, // "start" | "good" | "bad" | "skip" | "reset"
+    rev: Option<&str>,
+) -> AppResult<BisectActionResult> {
+    let valid_rev = match rev.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(r) => Some(validate_commit_oid(r)?.to_string()),
+        None => None,
+    };
+
+    let op = detect_operation_state(repo_path);
+    if op.kind != "none" && op.kind != "bisect" {
+        return Err(AppError::Conflict(format!(
+            "Cannot run bisect while {} is in progress.",
+            op.kind
+        )));
+    }
+
+    let already_active = op.kind == "bisect";
+
+    match action {
+        "start" => {
+            if !already_active {
+                runner
+                    .run_args(repo_path, vec!["bisect".into(), "start".into()])
+                    .await?;
+            }
+            let state = get_bisect_state(runner, repo_path).await?;
+            Ok(BisectActionResult {
+                output: "Bisect started".into(),
+                state,
+            })
+        }
+        "good" | "bad" | "skip" => {
+            if !already_active {
+                if action == "skip" {
+                    return Err(AppError::InvalidInput(
+                        "Bisect is not currently active.".into(),
+                    ));
+                }
+                runner
+                    .run_args(repo_path, vec!["bisect".into(), "start".into()])
+                    .await?;
+            }
+            let mut args = vec!["bisect".into(), action.to_string()];
+            if let Some(r) = valid_rev {
+                args.push(r);
+            }
+            let out = runner.run_args(repo_path, args).await?;
+            let combined = format!("{}\n{}", out.stdout_str(), out.stderr)
+                .trim()
+                .to_string();
+            let mut state = get_bisect_state(runner, repo_path).await?;
+            if let Some(culprit) = extract_bisect_culprit_oid(&combined) {
+                state.culprit_oid = Some(culprit.clone());
+                if let Ok(s_out) = runner
+                    .run_args(
+                        repo_path,
+                        vec!["log".into(), "-1".into(), "--format=%s".into(), culprit],
+                    )
+                    .await
+                {
+                    state.culprit_summary = Some(s_out.stdout_str().trim().to_string());
+                }
+            }
+            Ok(BisectActionResult {
+                output: combined,
+                state,
+            })
+        }
+        "reset" => {
+            let out = runner
+                .run_args(repo_path, vec!["bisect".into(), "reset".into()])
+                .await?;
+            let combined = format!("{}\n{}", out.stdout_str(), out.stderr)
+                .trim()
+                .to_string();
+            let state = get_bisect_state(runner, repo_path).await?;
+            Ok(BisectActionResult {
+                output: combined,
+                state,
+            })
+        }
+        other => Err(AppError::InvalidInput(format!(
+            "Unsupported bisect action: '{other}'"
+        ))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

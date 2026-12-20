@@ -5,8 +5,8 @@ use gitman_lib::git::gix_reader::{
 };
 use gitman_lib::git::ops_conflict::{detect_operation_state, get_conflict_content, resolve_conflict};
 use gitman_lib::git::ops_rebase::{
-    apply_patch, cherry_pick, drop_commits, export_patch, get_reflog,
-    inspect_edit_commit_message, reword_commit, squash_commits,
+    apply_patch, bisect_action, cherry_pick, drop_commits, export_patch, get_bisect_state,
+    get_reflog, inspect_edit_commit_message, reword_commit, squash_commits,
 };
 use gitman_lib::git::ops_refs::{
     add_remote, checkout_branch, create_branch, get_stash_file_diff, get_stash_files, list_refs,
@@ -970,6 +970,90 @@ async fn commit_template_and_recent_messages() {
     assert_eq!(recent.len(), 2); // deduplicated ("feat: add feature" + "initial commit")
     assert_eq!(recent[0].summary, "feat: add feature");
     assert_eq!(recent[0].body, "body details");
+
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn visual_bisect_locates_culprit_and_resets() {
+    let repo = temp_repo_dir("bisect");
+    let runner = init_repo_with_commit(&repo).await;
+
+    let rev_head = |r: &GitRunner, p: &std::path::Path| {
+        let r = r.clone();
+        let p = p.to_path_buf();
+        async move {
+            r.run_args(&p, vec!["rev-parse".into(), "HEAD".into()])
+                .await
+                .unwrap()
+                .stdout_str()
+                .trim()
+                .to_string()
+        }
+    };
+
+    let c0 = rev_head(&runner, &repo).await;
+
+    // c1 (good)
+    std::fs::write(repo.join("status.txt"), "OK v1\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "good v1", false, false, true).await.unwrap();
+
+    // c2 (good)
+    std::fs::write(repo.join("status.txt"), "OK v2\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "good v2", false, false, true).await.unwrap();
+
+    // c3 (BUG INTRODUCED HERE!)
+    std::fs::write(repo.join("status.txt"), "BUG v3\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "introduce bug", false, false, true)
+        .await
+        .unwrap();
+    let bug_oid = rev_head(&runner, &repo).await;
+
+    // c4 (still buggy)
+    std::fs::write(repo.join("status.txt"), "BUG v4\n").unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "later change", false, false, true)
+        .await
+        .unwrap();
+
+    assert!(!get_bisect_state(&runner, &repo).await.unwrap().active);
+
+    // 1-click mark HEAD bad (auto-starts bisect) and c0 good
+    let s1 = bisect_action(&runner, &repo, "bad", Some("HEAD"))
+        .await
+        .unwrap();
+    assert!(s1.state.active);
+    let mut cur = bisect_action(&runner, &repo, "good", Some(&c0))
+        .await
+        .unwrap()
+        .state;
+
+    let mut guard = 0;
+    while cur.culprit_oid.is_none() && guard < 10 {
+        guard += 1;
+        let content = std::fs::read_to_string(repo.join("status.txt")).unwrap_or_default();
+        let verdict = if content.contains("BUG") { "bad" } else { "good" };
+        cur = bisect_action(&runner, &repo, verdict, None)
+            .await
+            .unwrap()
+            .state;
+    }
+
+    assert_eq!(cur.culprit_oid.as_deref(), Some(bug_oid.as_str()));
+    assert_eq!(cur.culprit_summary.as_deref(), Some("introduce bug"));
+
+    // Reset returns cleanly to main
+    let done = bisect_action(&runner, &repo, "reset", None).await.unwrap();
+    assert!(!done.state.active);
+    let sym = runner
+        .run_args(&repo, vec!["symbolic-ref".into(), "HEAD".into()])
+        .await
+        .unwrap()
+        .stdout_str();
+    assert_eq!(sym.trim(), "refs/heads/main");
 
     let _ = std::fs::remove_dir_all(&repo);
 }

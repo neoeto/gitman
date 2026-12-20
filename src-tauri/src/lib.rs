@@ -130,6 +130,8 @@ pub fn run() {
             commands::rebase::drop_commits,
             commands::rebase::export_patch,
             commands::rebase::apply_patch,
+            commands::rebase::get_bisect_state,
+            commands::rebase::bisect_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running GitMan");

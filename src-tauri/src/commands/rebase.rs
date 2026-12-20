@@ -1,7 +1,7 @@
 use crate::error::AppResult;
 use crate::git::ops_rebase::{
-    self, DropCommitsResult, EditCommitMessageInfo, RebaseStep, RewordCommitResult,
-    SquashCommitsResult,
+    self, BisectActionResult, BisectState, DropCommitsResult, EditCommitMessageInfo, RebaseStep,
+    RewordCommitResult, SquashCommitsResult,
 };
 use crate::git::parse::ReflogEntry;
 use crate::state::AppState;
@@ -165,4 +165,26 @@ pub async fn apply_patch(
     let _g = lock.lock().await;
     ops_rebase::apply_patch(&runner, Path::new(&repo_path), Path::new(&patch_path), as_commits)
         .await
+}
+
+#[tauri::command]
+pub async fn get_bisect_state(
+    state: State<'_, AppState>,
+    repo_path: String,
+) -> AppResult<BisectState> {
+    let runner = state.runner()?;
+    ops_rebase::get_bisect_state(&runner, Path::new(&repo_path)).await
+}
+
+#[tauri::command]
+pub async fn bisect_action(
+    state: State<'_, AppState>,
+    repo_path: String,
+    action: String,
+    rev: Option<String>,
+) -> AppResult<BisectActionResult> {
+    let runner = state.runner()?;
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _g = lock.lock().await;
+    ops_rebase::bisect_action(&runner, Path::new(&repo_path), &action, rev.as_deref()).await
 }

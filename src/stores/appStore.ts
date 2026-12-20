@@ -4,6 +4,7 @@ import { ipc } from "@/lib/ipc";
 import { tr, type I18nKey } from "@/lib/i18n";
 import type {
   AppErrorPayload,
+  BisectState,
   GitEnvInfo,
   GitLogEntry,
   GraphRow,
@@ -68,6 +69,20 @@ export const [opState, setOpState] = createSignal<OperationState>({
   step: null,
   totalSteps: null,
   headName: null,
+});
+export const [bisectState, setBisectState] = createSignal<BisectState>({
+  active: false,
+  startBranch: null,
+  currentOid: null,
+  currentShortOid: null,
+  currentSummary: null,
+  badOid: null,
+  goodOids: [],
+  skipOids: [],
+  remainingCommits: null,
+  remainingSteps: null,
+  culpritOid: null,
+  culpritSummary: null,
 });
 export const [historyRows, setHistoryRows] = createSignal<GraphRow[]>([]);
 export const [historyHasMore, setHistoryHasMore] = createSignal(false);
@@ -419,6 +434,27 @@ export async function refreshStatusAndOp(path?: string) {
     const [st, op] = await Promise.all([ipc.getStatus(p), ipc.getOperationState(p)]);
     setRepoStatus(st);
     setOpState(op);
+    if (op.kind === "bisect") {
+      void ipc
+        .getBisectState(p)
+        .then((bs) => setBisectState(bs))
+        .catch(() => {});
+    } else if (bisectState().active) {
+      setBisectState({
+        active: false,
+        startBranch: null,
+        currentOid: null,
+        currentShortOid: null,
+        currentSummary: null,
+        badOid: null,
+        goodOids: [],
+        skipOids: [],
+        remainingCommits: null,
+        remainingSteps: null,
+        culpritOid: null,
+        culpritSummary: null,
+      });
+    }
     if (st.conflicted.length > 0 && !activeConflictFile()) {
       setActiveConflictFile(st.conflicted[0].path);
     }

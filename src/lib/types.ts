@@ -375,6 +375,26 @@ export interface DropCommitsResult {
   message: string;
 }
 
+export interface BisectState {
+  active: boolean;
+  startBranch: string | null;
+  currentOid: string | null;
+  currentShortOid: string | null;
+  currentSummary: string | null;
+  badOid: string | null;
+  goodOids: string[];
+  skipOids: string[];
+  remainingCommits: number | null;
+  remainingSteps: number | null;
+  culpritOid: string | null;
+  culpritSummary: string | null;
+}
+
+export interface BisectActionResult {
+  output: string;
+  state: BisectState;
+}
+
 export interface AppErrorPayload {
   kind: string;
   message: string;

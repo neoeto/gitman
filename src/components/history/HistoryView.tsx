@@ -36,6 +36,7 @@ import type {
 import {
   activeRepoPath,
   activeView,
+  bisectState,
   compareRequest,
   handleError,
   historyAuthor,
@@ -51,6 +52,7 @@ import {
   prefs,
   refreshAllActiveRepo,
   setActiveView,
+  setBisectState,
   setBlameTarget,
   setCompareRequest,
   setFileHistoryTarget,
@@ -883,6 +885,46 @@ export function HistoryView() {
     }
   };
 
+  const handleBisectMark = async (row: GraphRow, action: "good" | "bad" | "skip") => {
+    const p = activeRepoPath();
+    if (!p) return;
+    try {
+      const res = await ipc.bisectAction(p, action, row.oid);
+      setBisectState(res.state);
+      if (res.state.culpritOid) {
+        notify(
+          "success",
+          `${t("bisectCulpritFound")}: ${res.state.culpritOid.slice(0, 7)} ${
+            res.state.culpritSummary ?? ""
+          }`.trim()
+        );
+      } else if (res.output) {
+        notify("info", res.output.split("\n")[0]);
+      }
+      await refreshAllActiveRepo();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const bisectBadgeForOid = (oid: string): { label: string; bg: string; color: string } | null => {
+    const bs = bisectState();
+    if (!bs.active) return null;
+    if (bs.culpritOid === oid) {
+      return { label: "CULPRIT", bg: "var(--danger)", color: "#fff" };
+    }
+    if (bs.badOid === oid) {
+      return { label: "BAD", bg: "var(--danger-soft)", color: "var(--danger)" };
+    }
+    if (bs.goodOids.includes(oid)) {
+      return { label: "GOOD", bg: "var(--success-soft)", color: "var(--success)" };
+    }
+    if (bs.skipOids.includes(oid)) {
+      return { label: "SKIP", bg: "var(--warning-soft)", color: "var(--warning)" };
+    }
+    return null;
+  };
+
   const joinFullPath = (repoPath: string, relPath: string) => {
     const sep = repoPath.includes("\\") ? "\\" : "/";
     const base = repoPath.replace(/[\\/]+$/, "");
@@ -1325,6 +1367,16 @@ export function HistoryView() {
                                 TARGET
                               </span>
                             </Show>
+                            <Show when={bisectBadgeForOid(r().oid)}>
+                              {(bb) => (
+                                <span
+                                  class="shrink-0 rounded px-1 py-[0.5px] font-mono text-[9.5px] font-bold"
+                                  style={{ background: bb().bg, color: bb().color }}
+                                >
+                                  {bb().label}
+                                </span>
+                              )}
+                            </Show>
                             <For each={r().refs.slice(0, 4)}>
                               {(b) => (
                                 <span
@@ -1682,6 +1734,8 @@ export function HistoryView() {
           void navigator.clipboard.writeText(text);
           notify("info", `${t("copiedToClipboard")} (${rows.length})`);
         }}
+        bisectActive={bisectState().active}
+        onBisectMark={(row, action) => void handleBisectMark(row, action)}
       />
 
       <EditCommitMessageModal

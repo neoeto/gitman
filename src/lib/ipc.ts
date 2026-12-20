@@ -1,5 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
+  BisectActionResult,
+  BisectState,
   BlameLine,
   CommitComparison,
   CommitDetail,
@@ -432,4 +434,11 @@ export const ipc = {
     invoke<number>("export_patch", { repoPath, oids, outputPath }),
   applyPatch: (repoPath: string, patchPath: string, asCommits: boolean) =>
     invoke<string>("apply_patch", { repoPath, patchPath, asCommits }),
+  getBisectState: (repoPath: string) =>
+    invoke<BisectState>("get_bisect_state", { repoPath }),
+  bisectAction: (
+    repoPath: string,
+    action: "start" | "good" | "bad" | "skip" | "reset",
+    rev?: string | null
+  ) => invoke<BisectActionResult>("bisect_action", { repoPath, action, rev: rev ?? null }),
 };
