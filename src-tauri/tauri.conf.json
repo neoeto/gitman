@@ -23,6 +23,7 @@
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "resizable": true,
+        "maximized": true,
         "center": true
       }
     ],
