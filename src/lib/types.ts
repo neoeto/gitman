@@ -4,11 +4,14 @@ export type LangCode = "zh-CN" | "en-US";
 export type DiffMode = "unified" | "split";
 export type BackgroundKind = "default" | "preset" | "solid" | "image";
 export type MainView = "changes" | "history" | "files" | "worktrees" | "reflog" | "conflict";
+export type RepoSortMode = "manual" | "nameAsc" | "nameDesc" | "recent" | "status";
+export type RepoGroupColor = "sky" | "emerald" | "violet" | "amber" | "rose" | "slate";
 
 export interface RepoGroup {
   id: string;
   name: string;
   collapsed: boolean;
+  color?: RepoGroupColor | null;
 }
 
 export interface RepoEntry {
@@ -42,6 +45,39 @@ export interface Preferences {
   backgroundValue: string | null;
   backgroundOpacity: number;
   backgroundBlur: number;
+  repoSort: RepoSortMode;
+}
+
+export interface RepoOrderUpdate {
+  path: string;
+  groupId: string | null;
+}
+
+export interface DiscoveredRepo {
+  name: string;
+  path: string;
+  relPath: string;
+  parentFolder: string;
+  alreadyAdded: boolean;
+  isWorktree: boolean;
+}
+
+export interface ImportRepoItem {
+  path: string;
+  groupId: string | null;
+}
+
+export interface RepoSummary {
+  path: string;
+  exists: boolean;
+  validRepo: boolean;
+  branch: string | null;
+  detached: boolean;
+  headShort: string | null;
+  dirtyCount: number;
+  conflictCount: number;
+  ahead: number;
+  behind: number;
 }
 
 export interface ImportedBackgroundImage {

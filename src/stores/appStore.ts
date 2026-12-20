@@ -1,5 +1,6 @@
 import { batch, createSignal } from "solid-js";
 import { listen } from "@tauri-apps/api/event";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
 import { tr, type I18nKey } from "@/lib/i18n";
 import { promptGitAuth } from "@/stores/authStore";
@@ -13,6 +14,7 @@ import type {
   GraphRow,
   HistorySearchMode,
   ImportedBackgroundImage,
+  ImportRepoItem,
   MainView,
   OperationState,
   Preferences,
@@ -22,7 +24,11 @@ import type {
   RepoChangedEvent,
   RepoEntry,
   RepoGroup,
+  RepoGroupColor,
+  RepoOrderUpdate,
+  RepoSortMode,
   RepoStatus,
+  RepoSummary,
   StashItem,
   SubmoduleInfo,
   TabEntry,
@@ -51,11 +57,14 @@ const defaultPrefs: Preferences = {
   backgroundValue: null,
   backgroundOpacity: 100,
   backgroundBlur: 0,
+  repoSort: "manual",
 };
 
 export const [gitEnv, setGitEnv] = createSignal<GitEnvInfo | null>(null);
 export const [groups, setGroups] = createSignal<RepoGroup[]>([]);
 export const [repos, setRepos] = createSignal<RepoEntry[]>([]);
+export const [repoSummaries, setRepoSummaries] = createSignal<Record<string, RepoSummary>>({});
+export const [repoSummariesLoading, setRepoSummariesLoading] = createSignal(false);
 export const [tabs, setTabs] = createSignal<TabEntry[]>([]);
 export const [activeTabId, setActiveTabId] = createSignal<string | null>(null);
 export const [prefs, setPrefs] = createSignal<Preferences>(defaultPrefs);
@@ -107,6 +116,13 @@ export const [toasts, setToasts] = createSignal<ToastItem[]>([]);
 export const [paletteOpen, setPaletteOpen] = createSignal(false);
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
 export const [cloneModalOpen, setCloneModalOpen] = createSignal(false);
+export const [scanModalOpen, setScanModalOpen] = createSignal(false);
+export const [scanModalDefaultGroupId, setScanModalDefaultGroupId] = createSignal<string | null>(null);
+
+export function openScanModal(defaultGroupId: string | null = null) {
+  setScanModalDefaultGroupId(defaultGroupId);
+  setScanModalOpen(true);
+}
 export type RemotesModalState =
   | null
   | { mode: "manage" }
@@ -287,8 +303,16 @@ export async function initApp() {
       applyDomAppearance(prefs());
     });
 
+    let lastFocusSummaryRefresh = 0;
     window.addEventListener("blur", () => document.body.classList.add("window-inactive"));
-    window.addEventListener("focus", () => document.body.classList.remove("window-inactive"));
+    window.addEventListener("focus", () => {
+      document.body.classList.remove("window-inactive");
+      const now = Date.now();
+      if (now - lastFocusSummaryRefresh > 15_000 && repos().length > 0) {
+        lastFocusSummaryRefresh = now;
+        void refreshRepoSummaries();
+      }
+    });
 
     // Keyboard shortcuts
     window.addEventListener("keydown", (e) => {
@@ -296,6 +320,7 @@ export async function initApp() {
         paletteOpen() ||
         settingsOpen() ||
         cloneModalOpen() ||
+        scanModalOpen() ||
         addWtModalOpen() ||
         addSubmoduleModalOpen() ||
         remotesModal() !== null ||
@@ -372,6 +397,7 @@ export async function initApp() {
         setPaletteOpen(false);
         setSettingsOpen(false);
         setCloneModalOpen(false);
+        setScanModalOpen(false);
         setAddWtModalOpen(false);
         setAddSubmoduleModalOpen(false);
         setRemotesModal(null);
@@ -421,6 +447,9 @@ export async function initApp() {
       void ipc.watchRepo(curPath).catch(() => {});
       await refreshAllActiveRepo();
     }
+    if (repos().length > 0) {
+      void refreshRepoSummaries();
+    }
   } catch (err) {
     handleError(err);
   }
@@ -445,9 +474,13 @@ function resetRepoScopedState() {
   setRemotesModal(null);
 }
 
-export async function openPathAsTab(path: string, isWorktree = false) {
+export async function openPathAsTab(
+  path: string,
+  isWorktree = false,
+  groupId?: string | null
+) {
   try {
-    const entry = await ipc.openRepository(path);
+    const entry = await ipc.openRepository(path, groupId);
     const cfg = await ipc.getWorkspaceConfig();
     setRepos(cfg.repos);
 
@@ -565,9 +598,277 @@ export async function removeRepository(path: string, displayName?: string) {
     }
 
     const label = displayName || path.split(/[\\/]/).filter(Boolean).pop() || path;
+    setRepoSummaries((prev) => {
+      if (!(path in prev)) return prev;
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
     notify("info", `${t("repoRemoved")}: ${label}`);
   } catch (err) {
     handleError(err);
+  }
+}
+
+export async function refreshRepoSummaries(paths?: string[]) {
+  const targetPaths = paths ?? repos().map((r) => r.path);
+  if (targetPaths.length === 0) return;
+  if (!paths && repoSummariesLoading()) return;
+  if (!paths) setRepoSummariesLoading(true);
+  try {
+    const list = await ipc.getReposSummary(paths ?? null);
+    setRepoSummaries((prev) => {
+      const next = { ...prev };
+      for (const item of list) {
+        next[item.path] = item;
+      }
+      return next;
+    });
+  } catch {
+    // Background status probing is best-effort and stays silent on failure
+  } finally {
+    if (!paths) setRepoSummariesLoading(false);
+  }
+}
+
+export function syncRepoSummaryFromStatus(path: string, st: RepoStatus) {
+  const dirtyPaths = new Set<string>();
+  for (const e of st.staged) dirtyPaths.add(e.path);
+  for (const e of st.unstaged) dirtyPaths.add(e.path);
+  for (const e of st.untracked) dirtyPaths.add(e.path);
+  setRepoSummaries((prev) => ({
+    ...prev,
+    [path]: {
+      path,
+      exists: true,
+      validRepo: true,
+      branch: st.branch,
+      detached: st.detached,
+      headShort: st.headOid ? st.headOid.slice(0, 7) : null,
+      dirtyCount: dirtyPaths.size,
+      conflictCount: st.conflicted.length,
+      ahead: st.ahead,
+      behind: st.behind,
+    },
+  }));
+}
+
+export async function setRepoSortMode(mode: RepoSortMode) {
+  await updatePrefs({ repoSort: mode });
+}
+
+export async function createRepoGroup(
+  name: string,
+  color: RepoGroupColor | null = "sky"
+): Promise<RepoGroup | null> {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  const newGroup: RepoGroup = {
+    id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: trimmed,
+    collapsed: false,
+    color,
+  };
+  const next = [...groups(), newGroup];
+  setGroups(next);
+  try {
+    await ipc.saveGroups(next);
+    return newGroup;
+  } catch (err) {
+    handleError(err);
+    return null;
+  }
+}
+
+export async function renameRepoGroup(groupId: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  const next = groups().map((g) => (g.id === groupId ? { ...g, name: trimmed } : g));
+  setGroups(next);
+  try {
+    await ipc.saveGroups(next);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function setRepoGroupColor(groupId: string, color: RepoGroupColor | null) {
+  const next = groups().map((g) => (g.id === groupId ? { ...g, color } : g));
+  setGroups(next);
+  try {
+    await ipc.saveGroups(next);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function toggleRepoGroupCollapsed(groupId: string) {
+  const next = groups().map((g) =>
+    g.id === groupId ? { ...g, collapsed: !g.collapsed } : g
+  );
+  setGroups(next);
+  try {
+    await ipc.saveGroups(next);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function setAllRepoGroupsCollapsed(collapsed: boolean) {
+  const next = groups().map((g) => ({ ...g, collapsed }));
+  setGroups(next);
+  try {
+    await ipc.saveGroups(next);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function reorderRepoGroups(nextGroups: RepoGroup[]) {
+  setGroups(nextGroups);
+  try {
+    await ipc.saveGroups(nextGroups);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function deleteRepoGroup(groupId: string) {
+  const target = groups().find((g) => g.id === groupId);
+  if (!target) return;
+  const count = repos().filter((r) => r.groupId === groupId).length;
+  const ok = await confirmDialog({
+    title: t("deleteGroupConfirmTitle"),
+    description: t("deleteGroupConfirmDesc"),
+    detail: count > 0 ? `${target.name} (${count})` : target.name,
+    confirmLabel: t("deleteGroup"),
+    danger: true,
+  });
+  if (!ok) return;
+  const nextGroups = groups().filter((g) => g.id !== groupId);
+  const nextRepos = repos().map((r) =>
+    r.groupId === groupId ? { ...r, groupId: null } : r
+  );
+  batch(() => {
+    setGroups(nextGroups);
+    setRepos(nextRepos);
+  });
+  try {
+    await ipc.saveGroups(nextGroups);
+    notify("info", `${t("groupDeleted")}: ${target.name}`);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function toggleRepoFavorite(path: string) {
+  const target = repos().find((r) => r.path === path);
+  if (!target) return;
+  const nextFav = !target.favorite;
+  setRepos((prev) =>
+    prev.map((r) => (r.path === path ? { ...r, favorite: nextFav } : r))
+  );
+  try {
+    await ipc.setRepoFavorite(path, nextFav);
+  } catch (err) {
+    setRepos((prev) =>
+      prev.map((r) => (r.path === path ? { ...r, favorite: !nextFav } : r))
+    );
+    handleError(err);
+  }
+}
+
+export async function moveRepoToGroup(path: string, groupId: string | null) {
+  const prevRepos = repos();
+  setRepos((prev) =>
+    prev.map((r) => (r.path === path ? { ...r, groupId } : r))
+  );
+  try {
+    await ipc.moveRepoToGroup(path, groupId);
+  } catch (err) {
+    setRepos(prevRepos);
+    handleError(err);
+  }
+}
+
+export async function reorderRepos(
+  items: RepoOrderUpdate[],
+  autoSwitchToManual = true
+) {
+  const prevRepos = repos();
+  // Optimistic local reorder
+  const byPath = new Map(prevRepos.map((r) => [r.path, r]));
+  const optimistic: RepoEntry[] = [];
+  for (const it of items) {
+    const found = byPath.get(it.path);
+    if (found) {
+      optimistic.push({ ...found, groupId: it.groupId });
+      byPath.delete(it.path);
+    }
+  }
+  for (const leftover of byPath.values()) {
+    optimistic.push(leftover);
+  }
+  setRepos(optimistic);
+
+  try {
+    const saved = await ipc.reorderRepositories(items);
+    setRepos(saved);
+    if (autoSwitchToManual && prefs().repoSort !== "manual") {
+      await updatePrefs({ repoSort: "manual" });
+      notify("info", t("switchedToManualSort"));
+    }
+  } catch (err) {
+    setRepos(prevRepos);
+    handleError(err);
+  }
+}
+
+export async function relocateRepository(oldPath: string) {
+  const selected = await openFileDialog({ directory: true, multiple: false });
+  if (typeof selected !== "string") return;
+  try {
+    const updated = await ipc.relocateRepository(oldPath, selected);
+    const cfg = await ipc.getWorkspaceConfig();
+    batch(() => {
+      setRepos(cfg.repos);
+      setTabs(cfg.tabs);
+      setActiveTabId(cfg.activeTabId);
+      setRepoSummaries((prev) => {
+        const next = { ...prev };
+        delete next[oldPath];
+        return next;
+      });
+    });
+    notify("success", `${t("repoRelocated")}: ${updated.name}`);
+    void refreshRepoSummaries([updated.path]);
+    if (activeRepoPath() === updated.path) {
+      await refreshAllActiveRepo();
+    }
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function importScannedRepositories(
+  items: ImportRepoItem[],
+  newGroups?: RepoGroup[]
+): Promise<number> {
+  if (items.length === 0) return 0;
+  try {
+    const beforeCount = repos().length;
+    const cfg = await ipc.importRepositories(items, newGroups ?? null);
+    batch(() => {
+      setGroups(cfg.groups);
+      setRepos(cfg.repos);
+    });
+    const addedCount = Math.max(0, cfg.repos.length - beforeCount);
+    const importedPaths = items.map((i) => i.path);
+    void refreshRepoSummaries(importedPaths);
+    return addedCount;
+  } catch (err) {
+    handleError(err);
+    return 0;
   }
 }
 
@@ -590,6 +891,7 @@ export async function refreshStatusAndOp(path?: string) {
     const [st, op] = await Promise.all([ipc.getStatus(p), ipc.getOperationState(p)]);
     if (activeRepoPath() !== p) return;
     setRepoStatus(st);
+    syncRepoSummaryFromStatus(p, st);
     setOpState(op);
     if (op.kind === "bisect") {
       void ipc

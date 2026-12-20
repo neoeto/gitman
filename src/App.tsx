@@ -4,6 +4,7 @@ import {
   Cloud,
   FileDiff,
   FolderPlus,
+  FolderSearch,
   FolderTree,
   GitBranch,
   History,
@@ -24,6 +25,7 @@ import {
   gitEnv,
   initApp,
   openPathAsTab,
+  openScanModal,
   prefs,
   repoStatus,
   setActiveView,
@@ -45,6 +47,7 @@ import { ReflogView } from "@/components/rebase/ReflogView";
 import { InteractiveRebaseModal } from "@/components/rebase/InteractiveRebaseModal";
 import { AddWorktreeModal } from "@/components/worktree/AddWorktreeModal";
 import { CloneModal } from "@/components/repo/CloneModal";
+import { ScanReposModal } from "@/components/repo/ScanReposModal";
 import { RemoteManagerModal } from "@/components/repo/RemoteManagerModal";
 import { BlameModal } from "@/components/diff/BlameModal";
 import { FileHistoryModal } from "@/components/diff/FileHistoryModal";
@@ -290,6 +293,14 @@ export default function App() {
                     </button>
                     <button
                       class="glass-btn !px-4 !py-2"
+                      onClick={() => openScanModal(null)}
+                      ref={attachSheen}
+                    >
+                      <FolderSearch size={14} />
+                      <span>{t("scanFolderImport")}</span>
+                    </button>
+                    <button
+                      class="glass-btn !px-4 !py-2"
                       onClick={() => setCloneModalOpen(true)}
                       ref={attachSheen}
                     >
@@ -385,6 +396,7 @@ export default function App() {
       <CommandPalette />
       <SettingsModal />
       <CloneModal />
+      <ScanReposModal />
       <RemoteManagerModal />
       <AddWorktreeModal />
       <InteractiveRebaseModal />

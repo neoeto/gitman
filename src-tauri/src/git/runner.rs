@@ -200,6 +200,15 @@ impl GitRunner {
         }
     }
 
+    /// Returns a cloned runner that executes git commands without recording to the command console log.
+    pub fn without_log(&self) -> Self {
+        Self {
+            git_path: self.git_path.clone(),
+            path_env: self.path_env.clone(),
+            cmd_log: None,
+        }
+    }
+
     pub fn git_path(&self) -> &str {
         &self.git_path
     }

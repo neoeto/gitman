@@ -7,6 +7,7 @@ import {
   FolderGit2,
   FolderOpen,
   FolderPlus,
+  FolderSearch,
   GitBranch,
   Layers,
   PanelLeftClose,
@@ -28,6 +29,7 @@ import {
   confirmRemoveRepository,
   handleError,
   openPathAsTab,
+  openScanModal,
   pushActiveRepo,
   repos,
   repoStatus,
@@ -259,6 +261,22 @@ export function TitleBar() {
                 <div class="font-medium leading-tight">{t("openLocalRepo")}</div>
                 <div class="mt-0.5 text-[10.5px] text-[var(--text-muted)] leading-snug">
                   {t("openLocalRepoDesc")}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              class="glass-context-item !items-start !py-2"
+              onClick={() => {
+                setAddMenuOpen(false);
+                openScanModal(null);
+              }}
+            >
+              <FolderSearch size={14} class="mt-0.5 shrink-0" style={{ color: "var(--success)" }} />
+              <div class="min-w-0 flex-1">
+                <div class="font-medium leading-tight">{t("scanFolderImport")}</div>
+                <div class="mt-0.5 text-[10.5px] text-[var(--text-muted)] leading-snug">
+                  {t("scanFolderImportDesc")}
                 </div>
               </div>
             </button>

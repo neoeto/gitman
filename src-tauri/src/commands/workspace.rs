@@ -1,19 +1,27 @@
-use crate::config::store::{now_unix_secs, Preferences, RepoEntry, RepoGroup, TabEntry, WorkspaceConfig};
+use crate::config::store::{
+    next_unique_id, now_unix_secs, Preferences, RepoEntry, RepoGroup, TabEntry, WorkspaceConfig,
+};
 use crate::error::{AppError, AppResult};
 use crate::git::auth::{
     approve_https_credentials, persist_repo_ssh_command, AuthEnvGuard, GitAuthInput,
 };
 use crate::git::env::GitEnvInfo;
 use crate::git::gix_reader::inspect_repo_dirs;
-use crate::git::runner::RunOptions;
+use crate::git::parse::parse_status_v2_z;
+use crate::git::runner::{GitRunner, RunOptions};
 use crate::git::watch::RepoWatcher;
 use crate::state::AppState;
 use crate::window::effects::apply_window_glass;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State, WebviewWindow};
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 #[tauri::command]
@@ -78,17 +86,21 @@ pub fn open_repository(
 
     let entry = {
         let mut cfg = state.config.write().unwrap();
+        let valid_group_id = group_id.filter(|gid| cfg.groups.iter().any(|g| &g.id == gid));
         if let Some(existing) = cfg.repos.iter_mut().find(|r| r.path == root_str) {
             existing.last_opened_at = now_unix_secs();
             existing.common_dir = common_str.clone();
+            if valid_group_id.is_some() {
+                existing.group_id = valid_group_id;
+            }
             existing.clone()
         } else {
             let new_entry = RepoEntry {
-                id: format!("repo-{}", now_unix_secs()),
+                id: next_unique_id("repo"),
                 name: name.clone(),
                 path: root_str.clone(),
                 common_dir: common_str.clone(),
-                group_id,
+                group_id: valid_group_id,
                 favorite: false,
                 last_opened_at: now_unix_secs(),
             };
@@ -146,11 +158,91 @@ pub fn save_tabs(
     state.save_config()
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoOrderUpdate {
+    pub path: String,
+    pub group_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredRepo {
+    pub name: String,
+    pub path: String,
+    pub rel_path: String,
+    pub parent_folder: String,
+    pub already_added: bool,
+    pub is_worktree: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportRepoItem {
+    pub path: String,
+    pub group_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSummary {
+    pub path: String,
+    pub exists: bool,
+    pub valid_repo: bool,
+    pub branch: Option<String>,
+    pub detached: bool,
+    pub head_short: Option<String>,
+    pub dirty_count: usize,
+    pub conflict_count: usize,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+pub fn apply_save_groups(cfg: &mut WorkspaceConfig, groups: Vec<RepoGroup>) {
+    let valid_ids: HashSet<String> = groups.iter().map(|g| g.id.clone()).collect();
+    cfg.groups = groups;
+    for repo in &mut cfg.repos {
+        if let Some(ref gid) = repo.group_id {
+            if !valid_ids.contains(gid) {
+                repo.group_id = None;
+            }
+        }
+    }
+}
+
+pub fn apply_reorder_repositories(cfg: &mut WorkspaceConfig, items: Vec<RepoOrderUpdate>) {
+    let valid_group_ids: HashSet<String> = cfg.groups.iter().map(|g| g.id.clone()).collect();
+    let mut by_path: HashMap<String, RepoEntry> = cfg
+        .repos
+        .drain(..)
+        .map(|r| (r.path.clone(), r))
+        .collect();
+    let mut reordered = Vec::with_capacity(by_path.len());
+
+    for item in items {
+        if let Some(mut entry) = by_path.remove(&item.path) {
+            entry.group_id = item
+                .group_id
+                .filter(|gid| valid_group_ids.contains(gid));
+            reordered.push(entry);
+        }
+    }
+
+    // Preserve any repositories omitted from the payload in deterministic order
+    if !by_path.is_empty() {
+        let mut leftovers: Vec<RepoEntry> = by_path.into_values().collect();
+        leftovers.sort_by(|a, b| a.id.cmp(&b.id));
+        reordered.extend(leftovers);
+    }
+
+    cfg.repos = reordered;
+}
+
 #[tauri::command]
 pub fn save_groups(state: State<'_, AppState>, groups: Vec<RepoGroup>) -> AppResult<()> {
     {
         let mut cfg = state.config.write().unwrap();
-        cfg.groups = groups;
+        apply_save_groups(&mut cfg, groups);
     }
     state.save_config()
 }
@@ -164,14 +256,478 @@ pub fn update_repo_meta(
 ) -> AppResult<()> {
     {
         let mut cfg = state.config.write().unwrap();
+        let valid_group_id = group_id.filter(|gid| cfg.groups.iter().any(|g| &g.id == gid));
         if let Some(r) = cfg.repos.iter_mut().find(|r| r.path == path) {
-            r.group_id = group_id;
+            r.group_id = valid_group_id;
             if let Some(fav) = favorite {
                 r.favorite = fav;
             }
         }
     }
     state.save_config()
+}
+
+#[tauri::command]
+pub fn set_repo_favorite(
+    state: State<'_, AppState>,
+    path: String,
+    favorite: bool,
+) -> AppResult<()> {
+    {
+        let mut cfg = state.config.write().unwrap();
+        if let Some(r) = cfg.repos.iter_mut().find(|r| r.path == path) {
+            r.favorite = favorite;
+        }
+    }
+    state.save_config()
+}
+
+#[tauri::command]
+pub fn move_repo_to_group(
+    state: State<'_, AppState>,
+    path: String,
+    group_id: Option<String>,
+) -> AppResult<()> {
+    {
+        let mut cfg = state.config.write().unwrap();
+        let valid_group_id = group_id.filter(|gid| cfg.groups.iter().any(|g| &g.id == gid));
+        if let Some(r) = cfg.repos.iter_mut().find(|r| r.path == path) {
+            r.group_id = valid_group_id;
+        }
+    }
+    state.save_config()
+}
+
+#[tauri::command]
+pub fn reorder_repositories(
+    state: State<'_, AppState>,
+    items: Vec<RepoOrderUpdate>,
+) -> AppResult<Vec<RepoEntry>> {
+    let result = {
+        let mut cfg = state.config.write().unwrap();
+        apply_reorder_repositories(&mut cfg, items);
+        cfg.repos.clone()
+    };
+    state.save_config()?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn relocate_repository(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    old_path: String,
+    new_path: String,
+) -> AppResult<RepoEntry> {
+    let dirs = inspect_repo_dirs(Path::new(&new_path))?;
+    let root_str = dirs.worktree_root.to_string_lossy().to_string();
+    let common_str = dirs.common_dir.to_string_lossy().to_string();
+    let name = dirs
+        .worktree_root
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| root_str.clone());
+
+    let (updated, should_rewatch) = {
+        let mut cfg = state.config.write().unwrap();
+        if root_str != old_path && cfg.repos.iter().any(|r| r.path == root_str) {
+            return Err(AppError::InvalidInput(format!(
+                "Repository already exists in workspace: {}",
+                root_str
+            )));
+        }
+        let repo = cfg
+            .repos
+            .iter_mut()
+            .find(|r| r.path == old_path)
+            .ok_or_else(|| AppError::Repo(format!("Repository not found: {}", old_path)))?;
+        repo.path = root_str.clone();
+        repo.common_dir = common_str.clone();
+        repo.name = name.clone();
+        let entry_clone = repo.clone();
+
+        let mut active_matches = false;
+        let active_id = cfg.active_tab_id.clone();
+        for tab in &mut cfg.tabs {
+            if tab.path == old_path {
+                tab.path = root_str.clone();
+                tab.label = name.clone();
+                tab.is_worktree = dirs.is_worktree;
+                if active_id.as_deref() == Some(tab.id.as_str()) {
+                    active_matches = true;
+                }
+            }
+        }
+        (entry_clone, active_matches)
+    };
+
+    state.save_config()?;
+
+    if should_rewatch {
+        if let Some(w) = RepoWatcher::start(app, dirs.worktree_root, dirs.common_dir) {
+            *state.watcher.lock().unwrap() = Some(w);
+        }
+    }
+
+    Ok(updated)
+}
+
+const SKIP_SCAN_DIRS: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "out",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "vendor",
+    ".cargo",
+    ".cache",
+    ".gradle",
+    ".idea",
+    ".vscode",
+    "Pods",
+    "Library",
+];
+
+const MAX_SCAN_RESULTS: usize = 500;
+
+fn normalize_path_key(p: &Path) -> String {
+    fs::canonicalize(p)
+        .unwrap_or_else(|_| p.to_path_buf())
+        .to_string_lossy()
+        .to_string()
+}
+
+pub fn scan_git_repositories_sync(
+    root: &Path,
+    max_depth: usize,
+    existing_keys: &HashSet<String>,
+) -> AppResult<Vec<DiscoveredRepo>> {
+    if !root.is_dir() {
+        return Err(AppError::InvalidInput(format!(
+            "Directory does not exist: {}",
+            root.display()
+        )));
+    }
+
+    let root_canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut found: Vec<DiscoveredRepo> = Vec::new();
+    let mut found_keys: HashSet<String> = HashSet::new();
+
+    // Stack of (dir_path, depth)
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+
+    while let Some((dir, depth)) = stack.pop() {
+        if found.len() >= MAX_SCAN_RESULTS {
+            break;
+        }
+        let canon = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if !visited.insert(canon.clone()) {
+            continue;
+        }
+
+        // Check if this directory is itself a Git repository
+        if dir.join(".git").exists() {
+            if let Ok(info) = inspect_repo_dirs(&dir) {
+                let path_str = info.worktree_root.to_string_lossy().to_string();
+                let key = normalize_path_key(&info.worktree_root);
+                if found_keys.insert(key.clone()) {
+                    let name = info
+                        .worktree_root
+                        .file_name()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path_str.clone());
+                    let rel = canon
+                        .strip_prefix(&root_canon)
+                        .unwrap_or_else(|_| dir.strip_prefix(root).unwrap_or(Path::new("")));
+                    let rel_path = rel.to_string_lossy().to_string();
+                    let rel_parts: Vec<String> = rel
+                        .components()
+                        .filter_map(|c| match c {
+                            std::path::Component::Normal(os) => Some(os.to_string_lossy().to_string()),
+                            _ => None,
+                        })
+                        .collect();
+                    let parent_folder = if rel_parts.len() >= 2 {
+                        rel_parts[0].clone()
+                    } else {
+                        String::new()
+                    };
+                    let already_added = existing_keys.contains(&path_str) || existing_keys.contains(&key);
+                    found.push(DiscoveredRepo {
+                        name,
+                        path: path_str,
+                        rel_path,
+                        parent_folder,
+                        already_added,
+                        is_worktree: info.is_worktree,
+                    });
+                }
+                // Do not recurse inside a discovered git repository
+                continue;
+            }
+        }
+
+        if depth >= max_depth {
+            continue;
+        }
+
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+
+        let mut children: Vec<PathBuf> = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_dir() {
+                continue;
+            }
+            let fname = entry.file_name();
+            let Some(name_str) = fname.to_str() else {
+                continue;
+            };
+            if name_str.starts_with('.') || SKIP_SCAN_DIRS.contains(&name_str) {
+                continue;
+            }
+            children.push(entry.path());
+        }
+        // Reverse sort so pop() visits alphabetically
+        children.sort();
+        children.reverse();
+        for child in children {
+            stack.push((child, depth + 1));
+        }
+    }
+
+    found.sort_by(|a, b| {
+        a.already_added
+            .cmp(&b.already_added)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+
+    Ok(found)
+}
+
+#[tauri::command]
+pub async fn scan_git_repositories(
+    state: State<'_, AppState>,
+    root_path: String,
+    max_depth: Option<u8>,
+) -> AppResult<Vec<DiscoveredRepo>> {
+    let trimmed = root_path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("Root directory path cannot be empty".into()));
+    }
+    let depth = usize::from(max_depth.unwrap_or(3).clamp(1, 6));
+    let existing_keys: HashSet<String> = {
+        let cfg = state.config.read().unwrap();
+        let mut set = HashSet::with_capacity(cfg.repos.len() * 2);
+        for r in &cfg.repos {
+            set.insert(r.path.clone());
+            set.insert(normalize_path_key(Path::new(&r.path)));
+        }
+        set
+    };
+
+    tokio::task::spawn_blocking(move || {
+        scan_git_repositories_sync(Path::new(&trimmed), depth, &existing_keys)
+    })
+    .await
+    .map_err(|e| AppError::Repo(format!("Scan task failed: {e}")))?
+}
+
+#[tauri::command]
+pub fn import_repositories(
+    state: State<'_, AppState>,
+    items: Vec<ImportRepoItem>,
+    new_groups: Option<Vec<RepoGroup>>,
+) -> AppResult<WorkspaceConfig> {
+    let snapshot = {
+        let mut cfg = state.config.write().unwrap();
+
+        if let Some(groups_to_add) = new_groups {
+            for g in groups_to_add {
+                let trimmed_name = g.name.trim();
+                if !trimmed_name.is_empty() && !cfg.groups.iter().any(|ex| ex.id == g.id) {
+                    cfg.groups.push(RepoGroup {
+                        id: g.id,
+                        name: trimmed_name.to_string(),
+                        collapsed: g.collapsed,
+                        color: g.color,
+                    });
+                }
+            }
+        }
+
+        let valid_group_ids: HashSet<String> = cfg.groups.iter().map(|g| g.id.clone()).collect();
+        let mut existing_keys: HashSet<String> = HashSet::with_capacity(cfg.repos.len() * 2);
+        for r in &cfg.repos {
+            existing_keys.insert(r.path.clone());
+            existing_keys.insert(normalize_path_key(Path::new(&r.path)));
+        }
+
+        let now = now_unix_secs();
+        for item in items {
+            let Ok(dirs) = inspect_repo_dirs(Path::new(&item.path)) else {
+                continue;
+            };
+            let root_str = dirs.worktree_root.to_string_lossy().to_string();
+            let key = normalize_path_key(&dirs.worktree_root);
+            if existing_keys.contains(&root_str) || existing_keys.contains(&key) {
+                continue;
+            }
+            let common_str = dirs.common_dir.to_string_lossy().to_string();
+            let name = dirs
+                .worktree_root
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| root_str.clone());
+            let group_id = item
+                .group_id
+                .filter(|gid| valid_group_ids.contains(gid));
+
+            cfg.repos.push(RepoEntry {
+                id: next_unique_id("repo"),
+                name,
+                path: root_str.clone(),
+                common_dir: common_str,
+                group_id,
+                favorite: false,
+                last_opened_at: now,
+            });
+            existing_keys.insert(root_str);
+            existing_keys.insert(key);
+        }
+
+        cfg.clone()
+    };
+
+    state.save_config()?;
+    Ok(snapshot)
+}
+
+pub async fn probe_single_repo_summary(runner: &GitRunner, path_str: &str) -> RepoSummary {
+    let p = Path::new(path_str);
+    if !p.is_dir() {
+        return RepoSummary {
+            path: path_str.to_string(),
+            exists: false,
+            valid_repo: false,
+            branch: None,
+            detached: false,
+            head_short: None,
+            dirty_count: 0,
+            conflict_count: 0,
+            ahead: 0,
+            behind: 0,
+        };
+    }
+
+    let fut = runner.run(RunOptions {
+        cwd: Some(p),
+        args: vec![
+            "status".into(),
+            "--porcelain=v2".into(),
+            "-z".into(),
+            "--branch".into(),
+            "--untracked-files=normal".into(),
+        ],
+        non_interactive: true,
+        ..Default::default()
+    });
+
+    match tokio::time::timeout(Duration::from_secs(5), fut).await {
+        Ok(Ok(out)) => {
+            let st = parse_status_v2_z(&out.stdout);
+            let mut dirty_paths: HashSet<&str> = HashSet::new();
+            for e in &st.staged {
+                dirty_paths.insert(&e.path);
+            }
+            for e in &st.unstaged {
+                dirty_paths.insert(&e.path);
+            }
+            for e in &st.untracked {
+                dirty_paths.insert(&e.path);
+            }
+            let head_short = st
+                .head_oid
+                .as_deref()
+                .map(|oid| oid.chars().take(7).collect::<String>());
+            RepoSummary {
+                path: path_str.to_string(),
+                exists: true,
+                valid_repo: true,
+                branch: st.branch,
+                detached: st.detached,
+                head_short,
+                dirty_count: dirty_paths.len(),
+                conflict_count: st.conflicted.len(),
+                ahead: st.ahead,
+                behind: st.behind,
+            }
+        }
+        _ => RepoSummary {
+            path: path_str.to_string(),
+            exists: true,
+            valid_repo: false,
+            branch: None,
+            detached: false,
+            head_short: None,
+            dirty_count: 0,
+            conflict_count: 0,
+            ahead: 0,
+            behind: 0,
+        },
+    }
+}
+
+#[tauri::command]
+pub async fn get_repos_summary(
+    state: State<'_, AppState>,
+    paths: Option<Vec<String>>,
+) -> AppResult<Vec<RepoSummary>> {
+    let target_paths = match paths {
+        Some(list) => list,
+        None => {
+            let cfg = state.config.read().unwrap();
+            cfg.repos.iter().map(|r| r.path.clone()).collect()
+        }
+    };
+    if target_paths.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let quiet_runner = state.runner()?.without_log();
+    let sem = Arc::new(Semaphore::new(6));
+    let mut join_set = JoinSet::new();
+
+    for path in target_paths {
+        let runner = quiet_runner.clone();
+        let permit_sem = sem.clone();
+        join_set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await.ok();
+            probe_single_repo_summary(&runner, &path).await
+        });
+    }
+
+    let mut results = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(summary) = res {
+            results.push(summary);
+        }
+    }
+    Ok(results)
 }
 
 #[tauri::command]
@@ -487,7 +1043,187 @@ pub fn clear_git_command_logs(state: State<'_, AppState>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_clone_args, encode_base64, is_safe_filename};
+    use super::{
+        apply_reorder_repositories, apply_save_groups, build_clone_args, encode_base64,
+        is_safe_filename, probe_single_repo_summary, scan_git_repositories_sync, RepoOrderUpdate,
+    };
+    use crate::config::store::{next_unique_id, RepoEntry, RepoGroup, WorkspaceConfig};
+    use crate::git::env::discover_git;
+    use crate::git::runner::GitRunner;
+    use std::collections::HashSet;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("gitman-ws-{prefix}-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn unique_ids_never_collide() {
+        let mut seen = HashSet::new();
+        for _ in 0..200 {
+            let id = next_unique_id("repo");
+            assert!(seen.insert(id));
+        }
+    }
+
+    #[test]
+    fn save_groups_clears_orphaned_repo_group_ids() {
+        let mut cfg = WorkspaceConfig::default();
+        cfg.groups.push(RepoGroup {
+            id: "g1".into(),
+            name: "Work".into(),
+            collapsed: false,
+            color: Some("sky".into()),
+        });
+        cfg.groups.push(RepoGroup {
+            id: "g2".into(),
+            name: "OSS".into(),
+            collapsed: false,
+            color: None,
+        });
+        cfg.repos.push(RepoEntry {
+            id: "r1".into(),
+            name: "a".into(),
+            path: "/tmp/a".into(),
+            common_dir: "/tmp/a/.git".into(),
+            group_id: Some("g1".into()),
+            favorite: true,
+            last_opened_at: 1,
+        });
+        cfg.repos.push(RepoEntry {
+            id: "r2".into(),
+            name: "b".into(),
+            path: "/tmp/b".into(),
+            common_dir: "/tmp/b/.git".into(),
+            group_id: Some("g2".into()),
+            favorite: false,
+            last_opened_at: 2,
+        });
+
+        apply_save_groups(
+            &mut cfg,
+            vec![RepoGroup {
+                id: "g1".into(),
+                name: "Work".into(),
+                collapsed: true,
+                color: Some("emerald".into()),
+            }],
+        );
+
+        assert_eq!(cfg.groups.len(), 1);
+        assert_eq!(cfg.repos[0].group_id.as_deref(), Some("g1"));
+        assert_eq!(cfg.repos[1].group_id, None);
+    }
+
+    #[test]
+    fn reorder_repositories_updates_order_and_groups_safely() {
+        let mut cfg = WorkspaceConfig::default();
+        cfg.groups.push(RepoGroup {
+            id: "g1".into(),
+            name: "Work".into(),
+            collapsed: false,
+            color: None,
+        });
+        for (id, name, path) in [("r1", "a", "/tmp/a"), ("r2", "b", "/tmp/b"), ("r3", "c", "/tmp/c")]
+        {
+            cfg.repos.push(RepoEntry {
+                id: id.into(),
+                name: name.into(),
+                path: path.into(),
+                common_dir: format!("{path}/.git"),
+                group_id: None,
+                favorite: false,
+                last_opened_at: 0,
+            });
+        }
+
+        apply_reorder_repositories(
+            &mut cfg,
+            vec![
+                RepoOrderUpdate {
+                    path: "/tmp/b".into(),
+                    group_id: Some("g1".into()),
+                },
+                RepoOrderUpdate {
+                    path: "/tmp/a".into(),
+                    group_id: Some("invalid-group".into()),
+                },
+            ],
+        );
+
+        let paths: Vec<&str> = cfg.repos.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, vec!["/tmp/b", "/tmp/a", "/tmp/c"]);
+        assert_eq!(cfg.repos[0].group_id.as_deref(), Some("g1"));
+        assert_eq!(cfg.repos[1].group_id, None);
+    }
+
+    #[tokio::test]
+    async fn scan_and_probe_summary_work_on_real_repos() {
+        let env = discover_git(None).expect("system git required");
+        let runner = GitRunner::new(&env);
+
+        let root = temp_dir("scan");
+        let repo_a = root.join("work").join("app-a");
+        let repo_b = root.join("personal").join("tool-b");
+        let ignored_repo = root.join("node_modules").join("fake-pkg");
+        let nested_in_a = repo_a.join("nested-fixture");
+        let non_repo = root.join("plain-dir");
+
+        for p in [&repo_a, &repo_b, &ignored_repo, &nested_in_a, &non_repo] {
+            fs::create_dir_all(p).unwrap();
+        }
+        for r in [&repo_a, &repo_b, &ignored_repo, &nested_in_a] {
+            runner
+                .run_args(r, vec!["init".into(), "-b".into(), "main".into()])
+                .await
+                .unwrap();
+        }
+
+        // Make repo_a dirty with an untracked file
+        fs::write(repo_a.join("hello.txt"), "world\n").unwrap();
+
+        let existing = HashSet::from([fs::canonicalize(&repo_b)
+            .unwrap()
+            .to_string_lossy()
+            .to_string()]);
+        let discovered = scan_git_repositories_sync(&root, 3, &existing).unwrap();
+
+        // Should find app-a and tool-b, skip node_modules and nested-fixture inside app-a
+        assert_eq!(discovered.len(), 2);
+        let a = discovered.iter().find(|d| d.name == "app-a").unwrap();
+        let b = discovered.iter().find(|d| d.name == "tool-b").unwrap();
+        assert_eq!(a.parent_folder, "work");
+        assert!(!a.already_added);
+        assert_eq!(b.parent_folder, "personal");
+        assert!(b.already_added);
+
+        // Probe summaries: dirty repo (hello.txt + nested-fixture/), clean repo, non-repo dir, missing path
+        let sum_a = probe_single_repo_summary(&runner, repo_a.to_str().unwrap()).await;
+        assert!(sum_a.exists && sum_a.valid_repo);
+        assert_eq!(sum_a.branch.as_deref(), Some("main"));
+        assert_eq!(sum_a.dirty_count, 2);
+
+        let sum_b = probe_single_repo_summary(&runner, repo_b.to_str().unwrap()).await;
+        assert!(sum_b.exists && sum_b.valid_repo);
+        assert_eq!(sum_b.dirty_count, 0);
+
+        let sum_non = probe_single_repo_summary(&runner, non_repo.to_str().unwrap()).await;
+        assert!(sum_non.exists && !sum_non.valid_repo);
+
+        let missing = root.join("does-not-exist");
+        let sum_missing = probe_single_repo_summary(&runner, missing.to_str().unwrap()).await;
+        assert!(!sum_missing.exists && !sum_missing.valid_repo);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn base64_encodes_rfc4648_vectors() {

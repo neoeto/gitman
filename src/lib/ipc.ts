@@ -7,6 +7,7 @@ import type {
   CommitDetail,
   CompareMode,
   ConflictContent,
+  DiscoveredRepo,
   DropCommitsResult,
   EditCommitMessageInfo,
   FileHistoryPage,
@@ -17,6 +18,7 @@ import type {
   HistoryPage,
   HistoryQuery,
   ImportedBackgroundImage,
+  ImportRepoItem,
   OperationState,
   ParsedDiff,
   Preferences,
@@ -28,7 +30,9 @@ import type {
   RepoEntry,
   RepoFileEntry,
   RepoGroup,
+  RepoOrderUpdate,
   RepoStatus,
+  RepoSummary,
   RewordCommitResult,
   SquashCommitsResult,
   StashFileChange,
@@ -65,6 +69,23 @@ export const ipc = {
   saveGroups: (groups: RepoGroup[]) => invoke<void>("save_groups", { groups }),
   updateRepoMeta: (path: string, groupId: string | null, favorite?: boolean) =>
     invoke<void>("update_repo_meta", { path, groupId, favorite: favorite ?? null }),
+  setRepoFavorite: (path: string, favorite: boolean) =>
+    invoke<void>("set_repo_favorite", { path, favorite }),
+  moveRepoToGroup: (path: string, groupId: string | null) =>
+    invoke<void>("move_repo_to_group", { path, groupId }),
+  reorderRepositories: (items: RepoOrderUpdate[]) =>
+    invoke<RepoEntry[]>("reorder_repositories", { items }),
+  relocateRepository: (oldPath: string, newPath: string) =>
+    invoke<RepoEntry>("relocate_repository", { oldPath, newPath }),
+  scanGitRepositories: (rootPath: string, maxDepth = 3) =>
+    invoke<DiscoveredRepo[]>("scan_git_repositories", { rootPath, maxDepth }),
+  importRepositories: (items: ImportRepoItem[], newGroups?: RepoGroup[] | null) =>
+    invoke<WorkspaceConfig>("import_repositories", {
+      items,
+      newGroups: newGroups ?? null,
+    }),
+  getReposSummary: (paths?: string[] | null) =>
+    invoke<RepoSummary[]>("get_repos_summary", { paths: paths ?? null }),
   initRepository: (path: string) => invoke<string>("init_repository", { path }),
   cloneRepository: (
     jobId: string,

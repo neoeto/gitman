@@ -14,6 +14,8 @@ export interface LayoutState {
   conflictPaneWeights: [number, number, number];
   diffSplitRatio: number;
   consoleHeight: number;
+  favoritesCollapsed: boolean;
+  ungroupedCollapsed: boolean;
 }
 
 export const LAYOUT_LIMITS = {
@@ -44,6 +46,8 @@ export const DEFAULT_LAYOUT: LayoutState = {
   conflictPaneWeights: [1, 1.15, 1],
   diffSplitRatio: 0.5,
   consoleHeight: 210,
+  favoritesCollapsed: false,
+  ungroupedCollapsed: false,
 };
 
 const STORAGE_KEY = "gitman:layout:v1";
@@ -128,6 +132,14 @@ function sanitizeLayout(raw: unknown): LayoutState {
     conflictPaneWeights: sanitizePaneWeights(obj.conflictPaneWeights),
     diffSplitRatio: numOr("diffSplitRatio", DEFAULT_LAYOUT.diffSplitRatio),
     consoleHeight: numOr("consoleHeight", DEFAULT_LAYOUT.consoleHeight),
+    favoritesCollapsed:
+      typeof obj.favoritesCollapsed === "boolean"
+        ? obj.favoritesCollapsed
+        : DEFAULT_LAYOUT.favoritesCollapsed,
+    ungroupedCollapsed:
+      typeof obj.ungroupedCollapsed === "boolean"
+        ? obj.ungroupedCollapsed
+        : DEFAULT_LAYOUT.ungroupedCollapsed,
   };
 }
 
@@ -159,6 +171,8 @@ export function persistLayout() {
       conflictPaneWeights: [...layout.conflictPaneWeights] as [number, number, number],
       diffSplitRatio: layout.diffSplitRatio,
       consoleHeight: layout.consoleHeight,
+      favoritesCollapsed: layout.favoritesCollapsed,
+      ungroupedCollapsed: layout.ungroupedCollapsed,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
   } catch {

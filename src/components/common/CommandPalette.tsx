@@ -1,16 +1,21 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { Command, FolderGit2, Layers, RefreshCw, Settings, Sparkles } from "lucide-solid";
+import { Command, FolderGit2, Layers, RefreshCw, Settings, Sparkles, Star } from "lucide-solid";
 import {
   activeRepoPath,
+  createRepoGroup,
   fetchActiveRepo,
+  groups,
   notify,
   openCommitCompare,
   openPathAsTab,
+  openScanModal,
   paletteOpen,
   pullActiveRepo,
   pushActiveRepo,
   refreshAllActiveRepo,
+  refreshRepoSummaries,
   repos,
+  repoSummaries,
   setActiveView,
   setAddWtModalOpen,
   setCloneModalOpen,
@@ -22,11 +27,17 @@ import {
 } from "@/stores/appStore";
 import { resetAllLayout } from "@/stores/layoutStore";
 import { SYNC_SHORTCUTS } from "@/components/common/repoContextItems";
+import { GROUP_COLOR_OPTIONS, resolveGroupColor } from "@/lib/repoGroups";
+import { promptDialog } from "@/stores/dialogStore";
 
 interface PaletteAction {
   id: string;
   label: string;
+  searchText?: string;
   group: string;
+  badge?: string;
+  badgeColor?: string;
+  favorite?: boolean;
   shortcut?: string;
   run: () => void;
 }
@@ -42,6 +53,32 @@ export function CommandPalette() {
       { id: "v-worktrees", label: "View: Worktrees Manager", group: "View", run: () => setActiveView("worktrees") },
       { id: "v-reflog", label: "View: Reflog & Recovery", group: "View", run: () => setActiveView("reflog") },
       { id: "a-clone", label: `Repo: ${t("cloneFromUrl")}`, group: "Action", run: () => setCloneModalOpen(true) },
+      { id: "a-scan-import", label: `Repo: ${t("scanFolderImport")}`, group: "Action", run: () => openScanModal(null) },
+      {
+        id: "a-new-group",
+        label: `Repo: ${t("newGroup")}`,
+        group: "Action",
+        run: () => {
+          void (async () => {
+            const name = await promptDialog({
+              title: t("newGroupTitle"),
+              label: t("groupNameLabel"),
+              placeholder: t("groupNamePlaceholder"),
+              confirmLabel: t("createGroup"),
+            });
+            if (!name?.trim()) return;
+            const color = GROUP_COLOR_OPTIONS[groups().length % GROUP_COLOR_OPTIONS.length].id;
+            const created = await createRepoGroup(name.trim(), color);
+            if (created) notify("success", `${t("groupCreated")}: ${created.name}`);
+          })();
+        },
+      },
+      {
+        id: "a-refresh-repo-statuses",
+        label: `Repo: ${t("refreshAllRepoStatuses")}`,
+        group: "Sync",
+        run: () => void refreshRepoSummaries(),
+      },
       { id: "a-wt", label: "Worktree: Create New Worktree", group: "Action", run: () => setAddWtModalOpen(true) },
       ...(activeRepoPath()
         ? [
@@ -107,16 +144,32 @@ export function CommandPalette() {
       },
       { id: "a-settings", label: "Open Settings", group: "App", run: () => setSettingsOpen(true) },
     ];
-    for (const r of repos()) {
+    const gMap = new Map(groups().map((g) => [g.id, g]));
+    const sums = repoSummaries();
+    const orderedRepos = [...repos()].sort((a, b) => Number(b.favorite) - Number(a.favorite));
+    for (const r of orderedRepos) {
+      const grp = r.groupId ? gMap.get(r.groupId) : undefined;
+      const sum = sums[r.path];
+      const branchPart = sum?.branch ? ` [${sum.branch}]` : "";
       base.push({
         id: `repo-${r.id}`,
-        label: `Open Repo: ${r.name} (${r.path})`,
+        label: `Open Repo: ${r.name}${branchPart} (${r.path})`,
+        searchText: `${r.name} ${r.path} ${grp?.name ?? ""} ${sum?.branch ?? ""}`,
         group: "Repo",
+        badge: grp?.name,
+        badgeColor: resolveGroupColor(grp?.color),
+        favorite: r.favorite,
         run: () => void openPathAsTab(r.path),
       });
     }
     const q = query().trim().toLowerCase();
-    return q ? base.filter((a) => a.label.toLowerCase().includes(q)) : base;
+    return q
+      ? base.filter(
+          (a) =>
+            a.label.toLowerCase().includes(q) ||
+            (a.searchText && a.searchText.toLowerCase().includes(q))
+        )
+      : base;
   });
 
   return (
@@ -170,6 +223,23 @@ export function CommandPalette() {
                     <Settings size={13} class="opacity-65" />
                   </Show>
                   <span class="truncate flex-1">{act.label}</span>
+                  <Show when={act.favorite}>
+                    <Star size={11} style={{ color: "var(--warning)" }} fill="currentColor" />
+                  </Show>
+                  <Show when={act.badge}>
+                    <span
+                      class="inline-flex items-center gap-1 rounded-full px-1.5 py-[1px] text-[10px]"
+                      style={{ background: "var(--glass-pill-bg)" }}
+                    >
+                      <Show when={act.badgeColor}>
+                        <span
+                          class="repo-group-dot"
+                          style={{ background: act.badgeColor, width: "6px", height: "6px" }}
+                        />
+                      </Show>
+                      <span>{act.badge}</span>
+                    </span>
+                  </Show>
                   <Show when={act.shortcut}>
                     <span class="font-mono text-[10.5px] opacity-60">{act.shortcut}</span>
                   </Show>

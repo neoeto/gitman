@@ -2,7 +2,10 @@ use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,6 +14,8 @@ pub struct RepoGroup {
     pub name: String,
     #[serde(default)]
     pub collapsed: bool,
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +85,22 @@ impl Default for BackgroundKind {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RepoSortMode {
+    Manual,
+    NameAsc,
+    NameDesc,
+    Recent,
+    Status,
+}
+
+impl Default for RepoSortMode {
+    fn default() -> Self {
+        Self::Manual
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
@@ -109,6 +130,8 @@ pub struct Preferences {
     pub background_opacity: u8,
     #[serde(default)]
     pub background_blur: u8,
+    #[serde(default)]
+    pub repo_sort: RepoSortMode,
 }
 
 fn default_lang() -> String {
@@ -146,6 +169,7 @@ impl Default for Preferences {
             background_value: None,
             background_opacity: default_bg_opacity(),
             background_blur: 0,
+            repo_sort: RepoSortMode::Manual,
         }
     }
 }
@@ -189,6 +213,18 @@ pub fn now_unix_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+pub fn now_unix_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+pub fn next_unique_id(prefix: &str) -> String {
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{}-{seq}", now_unix_millis())
 }
 
 pub struct ConfigStore {

@@ -1344,6 +1344,62 @@ body.is-resizing-row * {
   box-shadow: inset 0 0 0 0.5px var(--diff-del-word-ring);
 }
 
+/* Repository group swatches & pointer drag-and-drop indicators */
+.repo-group-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.repo-drop-before {
+  position: relative;
+}
+.repo-drop-before::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: -1px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent-soft);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.repo-drop-after {
+  position: relative;
+}
+.repo-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent-soft);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.repo-drop-into {
+  background: var(--accent-soft) !important;
+  box-shadow: inset 0 0 0 1.25px var(--accent) !important;
+}
+
+.repo-drag-ghost {
+  pointer-events: none;
+  position: fixed;
+  z-index: 95;
+  transform: translate(12px, 10px);
+  opacity: 0.94;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chevron-rot,
   .glass-select-chevron {

@@ -17,6 +17,7 @@ import type { GitAuthInput } from "@/lib/types";
 import {
   busyTask,
   cloneModalOpen,
+  groups,
   openPathAsTab,
   runRemoteWithAuth,
   setCloneModalOpen,
@@ -67,6 +68,7 @@ export function CloneModal() {
   const [branch, setBranch] = createSignal("");
   const [depth, setDepth] = createSignal<string>("full");
   const [recurseSubmodules, setRecurseSubmodules] = createSignal(false);
+  const [targetGroupId, setTargetGroupId] = createSignal<string>("");
 
   // Optional upfront authentication section
   const [authOpen, setAuthOpen] = createSignal(false);
@@ -126,6 +128,11 @@ export function CloneModal() {
     { value: "50", label: t("cloneDepth50") },
   ]);
 
+  const groupOptions = createMemo<GlassSelectOption[]>(() => [
+    { value: "", label: t("ungrouped") },
+    ...groups().map((g) => ({ value: g.id, label: g.name })),
+  ]);
+
   const pickParent = async () => {
     const sel = await open({
       directory: true,
@@ -177,6 +184,7 @@ export function CloneModal() {
     setBranch("");
     setDepth("full");
     setRecurseSubmodules(false);
+    setTargetGroupId("");
     setAuthOpen(false);
     setAuthMode("https");
     setAuthModeTouched(false);
@@ -199,6 +207,7 @@ export function CloneModal() {
     const b = branch().trim() || null;
     const d = depth() === "full" ? null : Number(depth());
     const sub = recurseSubmodules();
+    const gid = targetGroupId() || null;
     const initialAuth = buildInitialAuth();
     const label = `${t("cloneRepo")} ${effectiveFolderName()}`;
 
@@ -220,7 +229,7 @@ export function CloneModal() {
           { branch: b, depth: d, recurseSubmodules: sub, auth },
           push
         );
-        await openPathAsTab(target);
+        await openPathAsTab(target, false, gid);
       },
       initialAuth
     );
@@ -366,6 +375,22 @@ export function CloneModal() {
                 />
               </div>
             </div>
+
+            {/* Optional Target Group */}
+            <Show when={groups().length > 0}>
+              <div>
+                <label class="mb-1 block text-[11.5px] font-medium text-[var(--text-secondary)]">
+                  {t("cloneTargetGroupLabel")}
+                </label>
+                <GlassSelect
+                  class="w-full"
+                  size="md"
+                  value={targetGroupId()}
+                  options={groupOptions()}
+                  onChange={setTargetGroupId}
+                />
+              </div>
+            </Show>
 
             {/* Recurse submodules */}
             <label class="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer select-none">

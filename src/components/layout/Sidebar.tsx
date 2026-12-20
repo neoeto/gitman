@@ -10,7 +10,6 @@ import {
   Download,
   ExternalLink,
   Eye,
-  FolderGit2,
   FolderOpen,
   FolderPlus,
   GitBranch,
@@ -27,28 +26,24 @@ import {
   Plus,
   RefreshCw,
   Settings2,
-  Star,
   Tag,
   Trash2,
   Upload,
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
-import type { RefItem, RemoteInfo, RepoEntry, StashItem, SubmoduleInfo } from "@/lib/types";
+import type { RefItem, RemoteInfo, StashItem, SubmoduleInfo } from "@/lib/types";
 import {
   activeRepoPath,
   busyTask,
-  confirmRemoveRepository,
   fetchActiveRepo,
   handleError,
   notify,
   openCommitCompare,
   openPathAsTab,
-  prefs,
   refreshAllActiveRepo,
   refs,
   remotes,
-  repos,
   runRemoteWithAuth,
   runWithProgress,
   setActiveView,
@@ -72,10 +67,11 @@ import {
   preventContextMenuSelection,
 } from "@/components/common/ContextMenu";
 import { buildRepoSyncMenuItems } from "@/components/common/repoContextItems";
+import { RepoListSection } from "@/components/layout/RepoListSection";
 import { confirmDialog, promptDialog } from "@/stores/dialogStore";
 
 export function Sidebar() {
-  const [openRepos, setOpenRepos] = createSignal(true);
+  let scrollContainerRef: HTMLDivElement | undefined;
   const [openWt, setOpenWt] = createSignal(true);
   const [openLocal, setOpenLocal] = createSignal(true);
   const [openRemote, setOpenRemote] = createSignal(false);
@@ -97,7 +93,6 @@ export function Sidebar() {
   });
 
   type SidebarMenuState =
-    | { kind: "repo"; repo: RepoEntry; x: number; y: number }
     | { kind: "ref"; refItem: RefItem; x: number; y: number }
     | { kind: "stash"; stash: StashItem; x: number; y: number }
     | { kind: "submodule"; sub: SubmoduleInfo; x: number; y: number }
@@ -323,9 +318,6 @@ export function Sidebar() {
   const sidebarMenuHeader = (): ContextMenuHeader | undefined => {
     const m = sidebarMenu();
     if (!m) return undefined;
-    if (m.kind === "repo") {
-      return { badge: "REPO", title: m.repo.name };
-    }
     if (m.kind === "stash") {
       return { badge: m.stash.refName, title: m.stash.message };
     }
@@ -352,45 +344,7 @@ export function Sidebar() {
   const buildSidebarMenuItems = (): ContextMenuEntry[] => {
     const m = sidebarMenu();
     const p = activeRepoPath();
-    if (!m) return [];
-
-    if (m.kind === "repo") {
-      const repo = m.repo;
-      const isCurrent = activeRepoPath() === repo.path;
-      return [
-        ...buildRepoSyncMenuItems({
-          isActiveRepo: isCurrent,
-          beforeAction: isCurrent ? undefined : () => openPathAsTab(repo.path),
-          showShortcuts: isCurrent,
-        }),
-        { kind: "separator" },
-        {
-          kind: "item",
-          label: t("revealInFinder"),
-          icon: <FolderOpen size={13} class="opacity-80" />,
-          onSelect: () => void ipc.revealInFileManager(repo.path, null).catch(handleError),
-        },
-        {
-          kind: "item",
-          label: t("copyFullPath"),
-          icon: <Copy size={13} class="opacity-75" />,
-          onSelect: () => {
-            void navigator.clipboard.writeText(repo.path);
-            notify("info", `${t("copiedToClipboard")}: ${repo.path}`);
-          },
-        },
-        { kind: "separator" },
-        {
-          kind: "item",
-          label: t("removeRepo"),
-          icon: <Trash2 size={13} />,
-          danger: true,
-          onSelect: () => void confirmRemoveRepository(repo),
-        },
-      ];
-    }
-
-    if (!p) return [];
+    if (!m || !p) return [];
 
     if (m.kind === "remote") {
       const rem = m.remote;
@@ -872,69 +826,17 @@ export function Sidebar() {
       </div>
 
       <div
+        ref={scrollContainerRef}
         class="flex-1 overflow-y-auto px-1.5 py-2 space-y-2"
         onScroll={() => {
           if (sidebarMenu()) setSidebarMenu(null);
         }}
       >
-        {/* Repositories */}
-        <div>
-          <button class={sectionBtnClass} onClick={() => setOpenRepos((v) => !v)}>
-            <span class="flex items-center gap-1">
-              <ChevronRight size={12} class={`chevron-rot ${openRepos() ? "open" : ""}`} />
-              {t("repos")} ({repos().length})
-            </span>
-          </button>
-          <Show when={openRepos()}>
-            <div class="accordion-enter mt-0.5 space-y-0.5">
-              <For each={repos()}>
-                {(repo) => {
-                  const isActive = () => activeRepoPath() === repo.path;
-                  const isMenuTarget = () =>
-                    sidebarMenu()?.kind === "repo" &&
-                    (sidebarMenu() as Extract<SidebarMenuState, { kind: "repo" }>).repo.path === repo.path;
-                  return (
-                    <div
-                      class="group flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] cursor-pointer select-none transition-colors"
-                      style={{
-                        background: isActive()
-                          ? "var(--accent-soft)"
-                          : isMenuTarget()
-                          ? "var(--glass-pill-hover)"
-                          : undefined,
-                        color: isActive() ? "var(--accent)" : "var(--text-primary)",
-                        "box-shadow": isMenuTarget() ? "inset 0 0 0 1px var(--accent)" : undefined,
-                      }}
-                      onMouseDown={preventContextMenuSelection}
-                      onContextMenu={(e) =>
-                        openSidebarContextMenu({ kind: "repo", repo, x: e.clientX, y: e.clientY }, e)
-                      }
-                      onClick={() => void openPathAsTab(repo.path)}
-                      title={repo.path}
-                    >
-                      <FolderGit2 size={13} class="shrink-0 opacity-80" />
-                      <span class="truncate flex-1">{repo.name}</span>
-                      <Show when={repo.favorite}>
-                        <Star size={11} class="shrink-0" style={{ color: "var(--warning)" }} />
-                      </Show>
-                      <button
-                        type="button"
-                        class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer shrink-0"
-                        title={t("removeRepo")}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void confirmRemoveRepository(repo);
-                        }}
-                      >
-                        <Trash2 size={11} />
-                      </button>
-                    </div>
-                  );
-                }}
-              </For>
-            </div>
-          </Show>
-        </div>
+        {/* Repositories (Grouped, Sortable, Filterable, Live Status) */}
+        <RepoListSection
+          sectionBtnClass={sectionBtnClass}
+          scrollContainer={() => scrollContainerRef}
+        />
 
         <Show when={activeRepoPath()}>
           {/* Worktrees */}
