@@ -165,10 +165,15 @@ export function ConflictView() {
   type PaneSide = "left" | "center" | "right";
   let scrollOwner: PaneSide | null = null;
   let scrollOwnerTimer: ReturnType<typeof setTimeout> | undefined;
-  const ignoreScroll: Record<PaneSide, { y: number; until: number }> = {
-    left: { y: -1, until: 0 },
-    center: { y: -1, until: 0 },
-    right: { y: -1, until: 0 },
+  const ignoreScroll: Record<PaneSide, { x: number; y: number; until: number }> = {
+    left: { x: -1, y: -1, until: 0 },
+    center: { x: -1, y: -1, until: 0 },
+    right: { x: -1, y: -1, until: 0 },
+  };
+  const lastScroll: Record<PaneSide, { x: number; y: number }> = {
+    left: { x: 0, y: 0 },
+    center: { x: 0, y: 0 },
+    right: { x: 0, y: 0 },
   };
 
   const conflictFiles = createMemo(() => repoStatus()?.conflicted ?? []);
@@ -425,8 +430,16 @@ export function ConflictView() {
 
     const now = performance.now();
     const srcTop = srcView.scrollDOM.scrollTop;
+    const srcLeft = srcView.scrollDOM.scrollLeft;
+    const prev = lastScroll[source];
+    const didScrollY = Math.abs(srcTop - prev.y) >= 0.5;
+    const didScrollX = Math.abs(srcLeft - prev.x) >= 0.5;
+    lastScroll[source] = { x: srcLeft, y: srcTop };
+
     const ignored = ignoreScroll[source];
-    if (now < ignored.until && Math.abs(srcTop - ignored.y) < 3) {
+    const matchesIgnoredY = ignored.y < 0 || Math.abs(srcTop - ignored.y) < 3;
+    const matchesIgnoredX = ignored.x < 0 || Math.abs(srcLeft - ignored.x) < 3;
+    if (now < ignored.until && matchesIgnoredY && matchesIgnoredX) {
       return;
     }
     if (scrollOwner !== null && scrollOwner !== source) {
@@ -435,30 +448,65 @@ export function ConflictView() {
     claimScrollOwner(source);
 
     const srcRegs = srcView.state.field(srcField, false);
-    if (!srcRegs || srcRegs.length === 0) {
-      updateGutterGeometry();
-      return;
-    }
-
+    const hasSrcRegs = Boolean(srcRegs && srcRegs.length > 0);
     const anchorOffset = Math.min(srcView.scrollDOM.clientHeight * 0.35, 160);
     const allSides: PaneSide[] = ["left", "center", "right"];
+
     for (const side of allSides) {
       if (side === source) continue;
       const tgtView = viewMap[side];
       const tgtField = fieldMap[side];
       if (!tgtView || !tgtField) continue;
-      const tgtRegs = tgtView.state.field(tgtField, false);
-      if (!tgtRegs || tgtRegs.length === 0) continue;
 
-      const tgtY = mapScrollY(srcView, srcRegs, tgtView, tgtRegs, srcTop, anchorOffset);
-      if (Math.abs(tgtView.scrollDOM.scrollTop - tgtY) >= 0.5) {
-        ignoreScroll[side] = { y: tgtY, until: now + 120 };
-        tgtView.scrollDOM.scrollTop = tgtY;
+      let nextY = tgtView.scrollDOM.scrollTop;
+      let nextX = tgtView.scrollDOM.scrollLeft;
+      let updateY = false;
+      let updateX = false;
+
+      if (didScrollY && hasSrcRegs) {
+        const tgtRegs = tgtView.state.field(tgtField, false);
+        if (tgtRegs && tgtRegs.length > 0) {
+          const mappedY = mapScrollY(
+            srcView,
+            srcRegs!,
+            tgtView,
+            tgtRegs,
+            srcTop,
+            anchorOffset
+          );
+          if (Math.abs(nextY - mappedY) >= 0.5) {
+            nextY = mappedY;
+            updateY = true;
+          }
+        }
+      }
+
+      if (didScrollX) {
+        const tgtMaxX = Math.max(
+          0,
+          tgtView.scrollDOM.scrollWidth - tgtView.scrollDOM.clientWidth
+        );
+        const mappedX = Math.max(0, Math.min(tgtMaxX, srcLeft));
+        if (Math.abs(nextX - mappedX) >= 0.5) {
+          nextX = mappedX;
+          updateX = true;
+        }
+      }
+
+      if (updateY || updateX) {
+        if (updateY) tgtView.scrollDOM.scrollTop = nextY;
+        if (updateX) tgtView.scrollDOM.scrollLeft = nextX;
+        const appliedX = tgtView.scrollDOM.scrollLeft;
+        const appliedY = tgtView.scrollDOM.scrollTop;
+        ignoreScroll[side] = { x: appliedX, y: appliedY, until: now + 120 };
+        lastScroll[side] = { x: appliedX, y: appliedY };
       }
     }
 
-    // Update SVG ribbons & buttons in the exact same paint frame as the scroll
-    updateGutterGeometry();
+    // Update SVG ribbons & buttons in the exact same paint frame as vertical scroll
+    if (didScrollY || !didScrollX) {
+      updateGutterGeometry();
+    }
   };
 
   const syncSideRegionStatuses = (regions: LiveRegion[]) => {
@@ -614,8 +662,11 @@ export function ConflictView() {
     if (!animate || reducedMotion || maxDelta < 2) {
       const now = performance.now();
       for (const e of entries) {
-        ignoreScroll[e.side] = { y: e.target, until: now + 140 };
         e.view.scrollDOM.scrollTop = e.target;
+        const appliedX = e.view.scrollDOM.scrollLeft;
+        const appliedY = e.view.scrollDOM.scrollTop;
+        ignoreScroll[e.side] = { x: appliedX, y: appliedY, until: now + 140 };
+        lastScroll[e.side] = { x: appliedX, y: appliedY };
       }
       updateGutterGeometry();
       return;
@@ -630,8 +681,11 @@ export function ConflictView() {
       const eased = 1 - Math.pow(1 - tNorm, 3);
       for (const e of entries) {
         const y = e.start + (e.target - e.start) * eased;
-        ignoreScroll[e.side] = { y, until: now + 140 };
         e.view.scrollDOM.scrollTop = y;
+        const appliedX = e.view.scrollDOM.scrollLeft;
+        const appliedY = e.view.scrollDOM.scrollTop;
+        ignoreScroll[e.side] = { x: appliedX, y: appliedY, until: now + 140 };
+        lastScroll[e.side] = { x: appliedX, y: appliedY };
       }
       updateGutterGeometry();
       if (tNorm < 1) {
@@ -772,6 +826,8 @@ export function ConflictView() {
 
     const bindScrollSync = (view: EditorView, side: PaneSide) => {
       const dom = view.scrollDOM;
+      ignoreScroll[side] = { x: -1, y: -1, until: 0 };
+      lastScroll[side] = { x: dom.scrollLeft, y: dom.scrollTop };
       const takeControl = () => {
         cancelScrollAnim();
         claimScrollOwner(side);
@@ -779,6 +835,7 @@ export function ConflictView() {
       dom.addEventListener("wheel", takeControl, { passive: true });
       dom.addEventListener("pointerdown", takeControl, { passive: true });
       dom.addEventListener("touchstart", takeControl, { passive: true });
+      dom.addEventListener("keydown", takeControl, { passive: true });
       dom.addEventListener("scroll", () => syncScrollFrom(side), { passive: true });
     };
     bindScrollSync(leftView, "left");
