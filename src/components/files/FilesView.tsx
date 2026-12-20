@@ -41,6 +41,7 @@ import {
   setFileHistoryTarget,
   setHistoryFileFilter,
   t,
+  worktreeChangeSeq,
 } from "@/stores/appStore";
 import {
   clampNumber,
@@ -69,6 +70,28 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function areFileListsEqual(a: RepoFileEntry[], b: RepoFileEntry[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].path !== b[i].path || a[i].size !== b[i].size || a[i].tracked !== b[i].tracked) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSameFileContent(a: WorkingFileContent | null, b: WorkingFileContent): boolean {
+  return (
+    !!a &&
+    a.path === b.path &&
+    a.size === b.size &&
+    a.lineCount === b.lineCount &&
+    a.isBinary === b.isBinary &&
+    a.truncated === b.truncated &&
+    a.content === b.content
+  );
+}
+
 export function FilesView() {
   const [files, setFiles] = createSignal<RepoFileEntry[]>([]);
   const [loadingList, setLoadingList] = createSignal(false);
@@ -92,6 +115,7 @@ export function FilesView() {
   let listSeq = 0;
   let fileSeq = 0;
   let langSeq = 0;
+  let staleWhileHidden = false;
 
   const clampLeftWidth = (next: number) => {
     const totalW = containerRef?.clientWidth ?? window.innerWidth;
@@ -164,7 +188,7 @@ export function FilesView() {
     overscan: 16,
   });
 
-  const refreshFiles = async (repoPath?: string) => {
+  const refreshFiles = async (repoPath?: string, opts?: { silent?: boolean }) => {
     const p = repoPath ?? activeRepoPath();
     if (!p) {
       setFiles([]);
@@ -172,12 +196,15 @@ export function FilesView() {
       setFileData(null);
       return;
     }
+    const silent = !!opts?.silent && files().length > 0;
     const seq = ++listSeq;
-    setLoadingList(true);
+    if (!silent) setLoadingList(true);
     try {
       const list = await ipc.listRepoFiles(p);
-      if (seq !== listSeq) return;
-      setFiles(list);
+      if (seq !== listSeq || activeRepoPath() !== p) return;
+      if (!areFileListsEqual(files(), list)) {
+        setFiles(list);
+      }
       // If current selected file was deleted, clear selection
       const cur = selectedPath();
       if (cur && !list.some((f) => f.path === cur)) {
@@ -185,34 +212,48 @@ export function FilesView() {
         setFileData(null);
       }
     } catch (err) {
-      if (seq === listSeq) handleError(err);
+      if (seq === listSeq && !silent) handleError(err);
     } finally {
       if (seq === listSeq) setLoadingList(false);
     }
   };
 
-  const openFile = async (path: string) => {
+  const openFile = async (path: string, opts?: { silent?: boolean }) => {
     const p = activeRepoPath();
     if (!p) return;
-    setSelectedPath(path);
+    const prevPath = selectedPath();
+    const isSameLoadedFile = prevPath === path && fileData()?.path === path;
+    const silent = !!opts?.silent || isSameLoadedFile;
 
-    // Load syntax language asynchronously
-    const lSeq = ++langSeq;
-    const cached = getCachedLanguage(path);
-    setSyntaxLang(cached ?? null);
-    if (!cached) {
-      void loadLanguage(path).then((lang) => {
-        if (lSeq === langSeq) setSyntaxLang(lang);
-      });
+    if (prevPath !== path) {
+      setSelectedPath(path);
+    }
+
+    // Load syntax language asynchronously only when switching to another file
+    if (prevPath !== path) {
+      const lSeq = ++langSeq;
+      const cached = getCachedLanguage(path);
+      if (cached !== undefined) {
+        setSyntaxLang(cached);
+      } else {
+        setSyntaxLang(null);
+        void loadLanguage(path).then((lang) => {
+          if (lSeq === langSeq) setSyntaxLang(lang);
+        });
+      }
     }
 
     const seq = ++fileSeq;
-    setLoadingFile(true);
+    if (!silent) setLoadingFile(true);
     try {
       const data = await ipc.readWorkingFile(p, path);
-      if (seq === fileSeq) setFileData(data);
+      if (seq === fileSeq && activeRepoPath() === p && selectedPath() === path) {
+        if (!isSameFileContent(fileData(), data)) {
+          setFileData(data);
+        }
+      }
     } catch (err) {
-      if (seq === fileSeq) {
+      if (seq === fileSeq && !silent) {
         setFileData(null);
         handleError(err);
       }
@@ -221,9 +262,18 @@ export function FilesView() {
     }
   };
 
+  const syncVisibleFilesSilently = (p: string) => {
+    void refreshFiles(p, { silent: true }).then(() => {
+      if (activeRepoPath() !== p) return;
+      const cur = selectedPath();
+      if (cur) void openFile(cur, { silent: true });
+    });
+  };
+
   // Reload file tree when repository changes
   createEffect(
     on(activeRepoPath, (p) => {
+      staleWhileHidden = false;
       setSelectedPath(null);
       setFileData(null);
       setFilterText("");
@@ -236,28 +286,36 @@ export function FilesView() {
     })
   );
 
-  // Refresh file list & selected file content when working tree status updates while visible
+  // Silently refresh file list & selected file content when working tree changes while visible
   createEffect(
     on(
-      repoStatus,
+      worktreeChangeSeq,
       () => {
         const p = activeRepoPath();
-        if (!p || activeView() !== "files") return;
-        void refreshFiles(p);
-        const cur = selectedPath();
-        if (cur) void openFile(cur);
+        if (!p) return;
+        if (activeView() !== "files") {
+          staleWhileHidden = true;
+          return;
+        }
+        staleWhileHidden = false;
+        syncVisibleFilesSilently(p);
       },
       { defer: true }
     )
   );
 
-  // Re-measure virtualizer when switching back to Files view
+  // Re-measure virtualizer and sync if stale when switching back to Files view
   createEffect(
     on(
       activeView,
       (v) => {
         if (v === "files") {
           requestAnimationFrame(() => treeVirtualizer.measure());
+          if (staleWhileHidden) {
+            staleWhileHidden = false;
+            const p = activeRepoPath();
+            if (p) syncVisibleFilesSilently(p);
+          }
         }
       },
       { defer: true }
@@ -422,7 +480,15 @@ export function FilesView() {
               type="button"
               class="glass-btn !p-1"
               title={t("filesRefresh")}
-              onClick={() => void refreshFiles()}
+              onClick={() => {
+                const p = activeRepoPath();
+                if (!p) return;
+                void refreshFiles(p).then(() => {
+                  if (activeRepoPath() !== p) return;
+                  const cur = selectedPath();
+                  if (cur) void openFile(cur, { silent: true });
+                });
+              }}
             >
               <RefreshCw size={12} class={loadingList() ? "animate-spin" : ""} />
             </button>

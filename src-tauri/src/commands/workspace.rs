@@ -121,6 +121,14 @@ pub fn open_repository(
 #[tauri::command]
 pub fn watch_repo(app: AppHandle, state: State<'_, AppState>, path: String) -> AppResult<()> {
     let dirs = inspect_repo_dirs(Path::new(&path))?;
+    {
+        let guard = state.watcher.lock().unwrap();
+        if let Some(ref existing) = *guard {
+            if existing.path == dirs.worktree_root && existing.common_dir == dirs.common_dir {
+                return Ok(());
+            }
+        }
+    }
     if let Some(w) = RepoWatcher::start(app, dirs.worktree_root, dirs.common_dir) {
         *state.watcher.lock().unwrap() = Some(w);
     }

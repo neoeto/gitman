@@ -237,6 +237,12 @@ impl GitRunner {
         if opts.non_interactive {
             cmd.env("GIT_TERMINAL_PROMPT", "0");
         }
+        // Prevent read-only git commands (status, diff, ls-files, etc.) from taking
+        // optional index locks and rewriting `.git/index`, which triggers recursive
+        // file-watcher refresh loops (especially on Windows).
+        if !is_write_git_command(&opts.args) {
+            cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        }
         for (k, v) in &opts.env {
             cmd.env(k, v);
         }

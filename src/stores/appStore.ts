@@ -73,6 +73,7 @@ export const [activeView, setActiveView] = createSignal<MainView>("changes");
 
 // Active repository data
 export const [repoStatus, setRepoStatus] = createSignal<RepoStatus | null>(null);
+export const [worktreeChangeSeq, setWorktreeChangeSeq] = createSignal(0);
 export const [refs, setRefs] = createSignal<RefItem[]>([]);
 export const [remotes, setRemotes] = createSignal<RemoteInfo[]>([]);
 export const [stashes, setStashes] = createSignal<StashItem[]>([]);
@@ -429,6 +430,7 @@ export async function initApp() {
       const cur = activeRepoPath();
       if (!cur || ev.payload.path !== cur) return;
       if (ev.payload.statusChanged) {
+        setWorktreeChangeSeq((n) => n + 1);
         void refreshStatusAndOp(cur);
       }
       if (ev.payload.refsChanged) {
@@ -551,6 +553,9 @@ export async function closeTab(tabId: string) {
     }
     await refreshAllActiveRepo();
   } else if (!nextId) {
+    lastStatusRepoPath = null;
+    lastStatusJson = null;
+    lastOpJson = null;
     setRepoStatus(null);
     setRefs([]);
     setRemotes([]);
@@ -588,6 +593,9 @@ export async function removeRepository(path: string, displayName?: string) {
       }
       await refreshAllActiveRepo();
     } else if (!nextActiveId) {
+      lastStatusRepoPath = null;
+      lastStatusJson = null;
+      lastOpJson = null;
       setRepoStatus(null);
       setRefs([]);
       setRemotes([]);
@@ -884,46 +892,99 @@ export async function confirmRemoveRepository(repo: { name: string; path: string
   await removeRepository(repo.path, repo.name);
 }
 
+let statusRefreshInFlight: Promise<void> | null = null;
+let statusRefreshInFlightPath: string | null = null;
+let statusRefreshPendingPath: string | null = null;
+let lastStatusRepoPath: string | null = null;
+let lastStatusJson: string | null = null;
+let lastOpJson: string | null = null;
+
 export async function refreshStatusAndOp(path?: string) {
   const p = path ?? activeRepoPath();
   if (!p) return;
-  try {
-    const [st, op] = await Promise.all([ipc.getStatus(p), ipc.getOperationState(p)]);
-    if (activeRepoPath() !== p) return;
-    setRepoStatus(st);
-    syncRepoSummaryFromStatus(p, st);
-    setOpState(op);
-    if (op.kind === "bisect") {
-      void ipc
-        .getBisectState(p)
-        .then((bs) => {
-          if (activeRepoPath() === p) setBisectState(bs);
-        })
-        .catch(() => {});
-    } else if (bisectState().active) {
-      setBisectState({
-        active: false,
-        startBranch: null,
-        currentOid: null,
-        currentShortOid: null,
-        currentSummary: null,
-        badOid: null,
-        goodOids: [],
-        skipOids: [],
-        remainingCommits: null,
-        remainingSteps: null,
-        culpritOid: null,
-        culpritSummary: null,
-      });
+
+  if (statusRefreshInFlight) {
+    if (statusRefreshInFlightPath === p) {
+      statusRefreshPendingPath = p;
+      return statusRefreshInFlight;
     }
-    if (st.conflicted.length > 0 && !activeConflictFile()) {
-      setActiveConflictFile(st.conflicted[0].path);
-    }
-  } catch (err) {
-    if (activeRepoPath() === p) {
-      handleError(err);
-    }
+    statusRefreshPendingPath = p;
+    await statusRefreshInFlight;
+    return;
   }
+
+  const run = async (targetPath: string) => {
+    try {
+      const [st, op] = await Promise.all([
+        ipc.getStatus(targetPath),
+        ipc.getOperationState(targetPath),
+      ]);
+      if (activeRepoPath() !== targetPath) return;
+
+      const nextStatusJson = JSON.stringify(st);
+      if (lastStatusRepoPath !== targetPath || lastStatusJson !== nextStatusJson) {
+        lastStatusRepoPath = targetPath;
+        lastStatusJson = nextStatusJson;
+        setRepoStatus(st);
+        syncRepoSummaryFromStatus(targetPath, st);
+      }
+
+      const nextOpJson = JSON.stringify(op);
+      if (lastOpJson !== nextOpJson) {
+        lastOpJson = nextOpJson;
+        setOpState(op);
+      }
+
+      if (op.kind === "bisect") {
+        void ipc
+          .getBisectState(targetPath)
+          .then((bs) => {
+            if (activeRepoPath() === targetPath) setBisectState(bs);
+          })
+          .catch(() => {});
+      } else if (bisectState().active) {
+        setBisectState({
+          active: false,
+          startBranch: null,
+          currentOid: null,
+          currentShortOid: null,
+          currentSummary: null,
+          badOid: null,
+          goodOids: [],
+          skipOids: [],
+          remainingCommits: null,
+          remainingSteps: null,
+          culpritOid: null,
+          culpritSummary: null,
+        });
+      }
+      if (st.conflicted.length > 0 && !activeConflictFile()) {
+        setActiveConflictFile(st.conflicted[0].path);
+      }
+    } catch (err) {
+      if (activeRepoPath() === targetPath) {
+        handleError(err);
+      }
+    }
+  };
+
+  statusRefreshInFlightPath = p;
+  statusRefreshInFlight = (async () => {
+    let currentTarget: string | null = p;
+    while (currentTarget) {
+      statusRefreshPendingPath = null;
+      statusRefreshInFlightPath = currentTarget;
+      await run(currentTarget);
+      const pending = statusRefreshPendingPath;
+      currentTarget = pending && activeRepoPath() === pending ? pending : null;
+    }
+  })().finally(() => {
+    statusRefreshInFlight = null;
+    statusRefreshInFlightPath = null;
+    statusRefreshPendingPath = null;
+  });
+
+  return statusRefreshInFlight;
 }
 
 export async function refreshRefsAndStashes(path?: string) {
@@ -1027,6 +1088,7 @@ export async function loadReflog() {
 export async function refreshAllActiveRepo() {
   const p = activeRepoPath();
   if (!p) return;
+  setWorktreeChangeSeq((n) => n + 1);
   await Promise.all([
     refreshStatusAndOp(p),
     refreshRefsAndStashes(p),
