@@ -299,6 +299,10 @@ export function HistoryView() {
           <input
             class="glass-input w-full !py-1 !pl-8 text-[12px]"
             placeholder={t("searchPlaceholder")}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            autocorrect="off"
             value={historySearch()}
             onInput={(e) => {
               setHistorySearch(e.currentTarget.value);
@@ -309,6 +313,10 @@ export function HistoryView() {
         <input
           class="glass-input w-36 !py-1 text-[12px]"
           placeholder="Author"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck={false}
+          autocorrect="off"
           value={historyAuthor()}
           onInput={(e) => {
             setHistoryAuthor(e.currentTarget.value);
@@ -318,6 +326,10 @@ export function HistoryView() {
         <input
           class="glass-input w-40 !py-1 text-[12px]"
           placeholder="File path"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck={false}
+          autocorrect="off"
           value={historyFileFilter()}
           onInput={(e) => {
             setHistoryFileFilter(e.currentTarget.value);

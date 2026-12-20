@@ -758,8 +758,14 @@ export function ConflictView() {
 
     const themeExt = themeCompartment.of(createMergeEditorTheme(prefs().fontSize));
     const highlightExt = createAdaptiveSyntaxHighlighting();
+    const noAssistExt = EditorView.contentAttributes.of({
+      autocomplete: "off",
+      autocorrect: "off",
+      autocapitalize: "off",
+      spellcheck: "false",
+    });
     const makeCommon = (extra: Extension[]): Extension[] => {
-      const arr: Extension[] = [lineNumbers(), themeExt, highlightExt, ...extra];
+      const arr: Extension[] = [lineNumbers(), themeExt, highlightExt, noAssistExt, ...extra];
       if (langExt) arr.push(langExt);
       return arr;
     };
@@ -881,6 +887,12 @@ export function ConflictView() {
       keymap.of([...defaultKeymap, ...historyKeymap]),
       themeCompartment.of(createMergeEditorTheme(prefs().fontSize)),
       createAdaptiveSyntaxHighlighting(),
+      EditorView.contentAttributes.of({
+        autocomplete: "off",
+        autocorrect: "off",
+        autocapitalize: "off",
+        spellcheck: "false",
+      }),
       createRawConflictMarkersDecoration(),
       EditorView.updateListener.of((u) => {
         if (u.docChanged) {

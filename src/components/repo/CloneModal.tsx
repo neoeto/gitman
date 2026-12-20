@@ -49,6 +49,10 @@ export function CloneModal() {
             <input
               class="glass-input w-full font-mono text-[12px]"
               placeholder="https://github.com/org/repo.git"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              autocorrect="off"
               value={url()}
               onInput={(e) => setUrl(e.currentTarget.value)}
             />
@@ -58,6 +62,10 @@ export function CloneModal() {
             <div class="flex gap-1.5">
               <input
                 class="glass-input flex-1 font-mono text-[12px]"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+                autocorrect="off"
                 value={parentDir()}
                 onInput={(e) => setParentDir(e.currentTarget.value)}
               />

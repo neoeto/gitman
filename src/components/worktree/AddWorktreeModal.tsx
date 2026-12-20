@@ -100,6 +100,10 @@ export function AddWorktreeModal() {
               <input
                 class="glass-input w-full"
                 placeholder="feat/my-feature"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+                autocorrect="off"
                 value={newBranch()}
                 onInput={(e) => {
                   setNewBranch(e.currentTarget.value);
@@ -134,6 +138,10 @@ export function AddWorktreeModal() {
               <input
                 class="glass-input flex-1 font-mono text-[11.5px]"
                 placeholder="/path/to/worktree"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+                autocorrect="off"
                 value={targetPath()}
                 onInput={(e) => setTargetPath(e.currentTarget.value)}
               />

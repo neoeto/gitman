@@ -268,6 +268,10 @@ export function RemoteManagerModal() {
                     <input
                       class="glass-input w-full font-mono text-[12px]"
                       placeholder={hasOrigin() ? "upstream" : "origin"}
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      autocorrect="off"
                       value={newName()}
                       onInput={(e) => setNewName(e.currentTarget.value)}
                       onKeyDown={(e) => {
@@ -283,6 +287,10 @@ export function RemoteManagerModal() {
                     <input
                       class="glass-input w-full font-mono text-[12px]"
                       placeholder="https://github.com/org/repo.git"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      autocorrect="off"
                       value={newUrl()}
                       onInput={(e) => setNewUrl(e.currentTarget.value)}
                       onKeyDown={(e) => {
@@ -298,6 +306,10 @@ export function RemoteManagerModal() {
                   <input
                     class="glass-input w-full font-mono text-[12px]"
                     placeholder={t("remotePushUrlHint")}
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck={false}
+                    autocorrect="off"
                     value={newPushUrl()}
                     onInput={(e) => setNewPushUrl(e.currentTarget.value)}
                     onKeyDown={(e) => {
@@ -510,6 +522,10 @@ export function RemoteManagerModal() {
                             </label>
                             <input
                               class="glass-input w-full font-mono text-[12px]"
+                              autocomplete="off"
+                              autocapitalize="off"
+                              spellcheck={false}
+                              autocorrect="off"
                               value={editName()}
                               onInput={(e) => setEditName(e.currentTarget.value)}
                               onKeyDown={(e) => {
@@ -524,6 +540,10 @@ export function RemoteManagerModal() {
                             </label>
                             <input
                               class="glass-input w-full font-mono text-[12px]"
+                              autocomplete="off"
+                              autocapitalize="off"
+                              spellcheck={false}
+                              autocorrect="off"
                               value={editUrl()}
                               onInput={(e) => setEditUrl(e.currentTarget.value)}
                               onKeyDown={(e) => {
@@ -539,6 +559,10 @@ export function RemoteManagerModal() {
                           <input
                             class="glass-input w-full font-mono text-[12px]"
                             placeholder={t("remotePushUrlHint")}
+                            autocomplete="off"
+                            autocapitalize="off"
+                            spellcheck={false}
+                            autocorrect="off"
                             value={editPushUrl()}
                             onInput={(e) => setEditPushUrl(e.currentTarget.value)}
                             onKeyDown={(e) => {

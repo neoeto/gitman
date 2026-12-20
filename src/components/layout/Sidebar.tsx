@@ -296,6 +296,10 @@ export function Sidebar() {
                     <input
                       class="glass-input flex-1 !py-1 !px-2 text-[11.5px]"
                       placeholder="feature/..."
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      autocorrect="off"
                       value={newBranchName() ?? ""}
                       onInput={(e) => setNewBranchName(e.currentTarget.value)}
                       onKeyDown={(e) => {
@@ -427,6 +431,10 @@ export function Sidebar() {
                     <input
                       class="glass-input w-full !py-1 !px-2 text-[11.5px]"
                       placeholder="v1.0.0"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      autocorrect="off"
                       value={newTagName() ?? ""}
                       onInput={(e) => setNewTagName(e.currentTarget.value)}
                       onKeyDown={(e) => {
@@ -486,6 +494,10 @@ export function Sidebar() {
                     <input
                       class="glass-input w-full !py-1 !px-2 text-[11.5px]"
                       placeholder="Stash message (Enter)"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      autocorrect="off"
                       value={newStashMsg() ?? ""}
                       onInput={(e) => setNewStashMsg(e.currentTarget.value)}
                       onKeyDown={(e) => {

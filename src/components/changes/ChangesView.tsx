@@ -375,6 +375,10 @@ export function ChangesView() {
           <input
             class="glass-input w-full shrink-0 text-[12px]"
             placeholder={t("commitSummary")}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            autocorrect="off"
             value={summary()}
             onInput={(e) => setSummary(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -384,6 +388,10 @@ export function ChangesView() {
           <textarea
             class="glass-input w-full flex-1 min-h-[48px] resize-none text-[12px]"
             placeholder={t("commitBody")}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck={false}
+            autocorrect="off"
             value={body()}
             onInput={(e) => setBody(e.currentTarget.value)}
           />

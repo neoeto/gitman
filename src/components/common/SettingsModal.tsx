@@ -433,6 +433,10 @@ export function SettingsModal() {
                 <input
                   class="glass-input flex-1 font-mono text-[11.5px]"
                   placeholder="Custom git path (optional)"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck={false}
+                  autocorrect="off"
                   value={prefs().customGitPath ?? ""}
                   onBlur={async (e) => {
                     const v = e.currentTarget.value.trim() || null;

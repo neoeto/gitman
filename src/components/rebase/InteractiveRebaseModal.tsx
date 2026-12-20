@@ -132,6 +132,10 @@ export function InteractiveRebaseModal() {
                       <input
                         class="glass-input w-full !py-1 text-[11.5px]"
                         placeholder="New commit message..."
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck={false}
+                        autocorrect="off"
                         value={step.newMessage ?? step.summary}
                         onInput={(e) => setMsg(idx(), e.currentTarget.value)}
                       />

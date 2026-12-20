@@ -90,6 +90,10 @@ export function CommandPalette() {
             <input
               class="flex-1 bg-transparent outline-none text-[13.5px]"
               placeholder="Type a command or repository name..."
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              autocorrect="off"
               value={query()}
               onInput={(e) => setQuery(e.currentTarget.value)}
               autofocus
