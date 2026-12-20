@@ -4,6 +4,7 @@ import {
   Cloud,
   FileDiff,
   FolderPlus,
+  FolderTree,
   GitBranch,
   History,
   Layers,
@@ -37,6 +38,7 @@ import { StatusBar } from "@/components/layout/StatusBar";
 import { OperationBanner } from "@/components/conflict/OperationBanner";
 import { ChangesView } from "@/components/changes/ChangesView";
 import { HistoryView } from "@/components/history/HistoryView";
+import { FilesView } from "@/components/files/FilesView";
 import { WorktreeView } from "@/components/worktree/WorktreeView";
 import { ConflictView } from "@/components/conflict/ConflictView";
 import { ReflogView } from "@/components/rebase/ReflogView";
@@ -311,6 +313,7 @@ export default function App() {
                 <div class="glass-panel inline-flex items-center gap-0.5 rounded-full p-1">
                   <NavTab view="changes" label={t("changes")} icon={<FileDiff size={13} />} badge={pendingCount()} />
                   <NavTab view="history" label={t("history")} icon={<History size={13} />} />
+                  <NavTab view="files" label={t("files")} icon={<FolderTree size={13} />} />
                   <NavTab view="worktrees" label={t("worktrees")} icon={<Layers size={13} />} />
                   <NavTab view="reflog" label={t("reflog")} icon={<ScrollText size={13} />} />
                   <Show when={(repoStatus()?.conflicted.length ?? 0) > 0}>
@@ -340,6 +343,13 @@ export default function App() {
                   class={activeView() === "history" ? "view-enter h-full" : "hidden h-full"}
                 >
                   <HistoryView />
+                </div>
+              </Show>
+              <Show when={mountedViews().files}>
+                <div
+                  class={activeView() === "files" ? "view-enter h-full" : "hidden h-full"}
+                >
+                  <FilesView />
                 </div>
               </Show>
               <Show when={mountedViews().worktrees}>

@@ -3,6 +3,7 @@ import { createStore } from "solid-js/store";
 export interface LayoutState {
   sidebarWidth: number;
   changesLeftWidth: number;
+  filesLeftWidth: number;
   changesComposerHeight: number;
   changesViewMode: "flat" | "tree";
   historyDetailRatio: number;
@@ -18,6 +19,7 @@ export interface LayoutState {
 export const LAYOUT_LIMITS = {
   sidebarWidth: { min: 180, max: 520 },
   changesLeftWidth: { min: 220, max: 640 },
+  filesLeftWidth: { min: 220, max: 620 },
   changesComposerHeight: { min: 148, max: 520 },
   historyDetailRatio: { min: 0.2, max: 0.75 },
   historyMetaWidth: { min: 220, max: 640 },
@@ -31,6 +33,7 @@ export const LAYOUT_LIMITS = {
 export const DEFAULT_LAYOUT: LayoutState = {
   sidebarWidth: 260,
   changesLeftWidth: 320,
+  filesLeftWidth: 300,
   changesComposerHeight: 196,
   changesViewMode: "tree",
   historyDetailRatio: 0.42,
@@ -102,6 +105,7 @@ function sanitizeLayout(raw: unknown): LayoutState {
   return {
     sidebarWidth: numOr("sidebarWidth", DEFAULT_LAYOUT.sidebarWidth),
     changesLeftWidth: numOr("changesLeftWidth", DEFAULT_LAYOUT.changesLeftWidth),
+    filesLeftWidth: numOr("filesLeftWidth", DEFAULT_LAYOUT.filesLeftWidth),
     changesComposerHeight: numOr(
       "changesComposerHeight",
       DEFAULT_LAYOUT.changesComposerHeight
@@ -144,6 +148,7 @@ export function persistLayout() {
     const snapshot: LayoutState = {
       sidebarWidth: layout.sidebarWidth,
       changesLeftWidth: layout.changesLeftWidth,
+      filesLeftWidth: layout.filesLeftWidth,
       changesComposerHeight: layout.changesComposerHeight,
       changesViewMode: layout.changesViewMode,
       historyDetailRatio: layout.historyDetailRatio,

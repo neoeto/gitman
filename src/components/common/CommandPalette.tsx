@@ -31,6 +31,7 @@ export function CommandPalette() {
     const base: PaletteAction[] = [
       { id: "v-changes", label: "View: Changes & Commit", group: "View", run: () => setActiveView("changes") },
       { id: "v-history", label: "View: History & Commit Graph", group: "View", run: () => setActiveView("history") },
+      { id: "v-files", label: "View: Repository Files & Browser", group: "View", run: () => setActiveView("files") },
       { id: "v-worktrees", label: "View: Worktrees Manager", group: "View", run: () => setActiveView("worktrees") },
       { id: "v-reflog", label: "View: Reflog & Recovery", group: "View", run: () => setActiveView("reflog") },
       { id: "a-wt", label: "Worktree: Create New Worktree", group: "Action", run: () => setAddWtModalOpen(true) },

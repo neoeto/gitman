@@ -3,7 +3,7 @@ export type ThemeMode = "system" | "light" | "dark";
 export type LangCode = "zh-CN" | "en-US";
 export type DiffMode = "unified" | "split";
 export type BackgroundKind = "default" | "preset" | "solid" | "image";
-export type MainView = "changes" | "history" | "worktrees" | "reflog" | "conflict";
+export type MainView = "changes" | "history" | "files" | "worktrees" | "reflog" | "conflict";
 
 export interface RepoGroup {
   id: string;
@@ -432,4 +432,19 @@ export interface SubmoduleInfo {
   describe: string | null;
   state: "clean" | "uninitialized" | "modified" | "conflict";
   initialized: boolean;
+}
+
+export interface RepoFileEntry {
+  path: string;
+  size: number;
+  tracked: boolean;
+}
+
+export interface WorkingFileContent {
+  path: string;
+  content: string;
+  size: number;
+  lineCount: number;
+  isBinary: boolean;
+  truncated: boolean;
 }

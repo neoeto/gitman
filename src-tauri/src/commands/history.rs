@@ -2,8 +2,9 @@ use crate::error::AppResult;
 use crate::git::gix_reader::{
     compare_commits as compare_commits_impl, get_commit_detail,
     get_compare_file_diff as get_compare_file_diff_impl, get_file_blame,
-    get_file_history as get_file_history_impl, load_history_page, BlameLine, CommitComparison,
-    CommitDetail, FileHistoryPage, HistoryPage, HistoryQuery,
+    get_file_history as get_file_history_impl, list_repo_files as list_repo_files_impl,
+    load_history_page, read_working_file as read_working_file_impl, BlameLine, CommitComparison,
+    CommitDetail, FileHistoryPage, HistoryPage, HistoryQuery, RepoFileEntry, WorkingFileContent,
 };
 use crate::git::ops_worktree::list_worktrees;
 use crate::git::parse::ParsedDiff;
@@ -133,4 +134,21 @@ pub async fn read_file_content(
         let full = Path::new(&repo_path).join(file_path);
         Ok(std::fs::read_to_string(full).unwrap_or_default())
     }
+}
+
+#[tauri::command]
+pub async fn list_repo_files(
+    state: State<'_, AppState>,
+    repo_path: String,
+) -> AppResult<Vec<RepoFileEntry>> {
+    let runner = state.runner()?;
+    list_repo_files_impl(&runner, Path::new(&repo_path)).await
+}
+
+#[tauri::command]
+pub async fn read_working_file(
+    repo_path: String,
+    file_path: String,
+) -> AppResult<WorkingFileContent> {
+    read_working_file_impl(Path::new(&repo_path), &file_path)
 }

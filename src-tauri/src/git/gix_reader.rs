@@ -3,8 +3,9 @@ use crate::git::graph::{GraphLayout, GraphRow, RawCommit, RefBadge};
 use crate::git::parse::{merge_compare_files, parse_unified_diff, CompareFileChange, ParsedDiff};
 use crate::git::runner::GitRunner;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -841,4 +842,149 @@ pub async fn get_file_blame(
     }
 
     Ok(result)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoFileEntry {
+    pub path: String,
+    pub size: u64,
+    pub tracked: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkingFileContent {
+    pub path: String,
+    pub content: String,
+    pub size: u64,
+    pub line_count: usize,
+    pub is_binary: bool,
+    pub truncated: bool,
+}
+
+const MAX_WORKING_FILE_PREVIEW_BYTES: usize = 1024 * 1024; // 1 MiB
+
+pub async fn list_repo_files(
+    runner: &GitRunner,
+    repo_path: &Path,
+) -> AppResult<Vec<RepoFileEntry>> {
+    let cached_out = runner
+        .run_args(repo_path, vec!["ls-files".into(), "-z".into(), "--cached".into()])
+        .await?;
+    let others_out = runner
+        .run_args(
+            repo_path,
+            vec![
+                "ls-files".into(),
+                "-z".into(),
+                "--others".into(),
+                "--exclude-standard".into(),
+            ],
+        )
+        .await?;
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut entries: Vec<RepoFileEntry> = Vec::new();
+
+    for (raw, tracked) in [(&cached_out.stdout, true), (&others_out.stdout, false)] {
+        for chunk in raw.split(|&b| b == 0) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let rel = String::from_utf8_lossy(chunk).to_string();
+            if !seen.insert(rel.clone()) {
+                continue;
+            }
+            let full = repo_path.join(&rel);
+            let Ok(meta) = std::fs::symlink_metadata(&full) else {
+                continue;
+            };
+            // Skip directories (e.g. submodule gitlinks) and broken entries
+            if meta.is_dir() {
+                continue;
+            }
+            entries.push(RepoFileEntry {
+                path: rel,
+                size: meta.len(),
+                tracked,
+            });
+        }
+    }
+
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(entries)
+}
+
+pub fn read_working_file(repo_path: &Path, file_path: &str) -> AppResult<WorkingFileContent> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("File path cannot be empty".into()));
+    }
+    let rel = Path::new(trimmed);
+    for comp in rel.components() {
+        match comp {
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid relative file path: {trimmed}"
+                )));
+            }
+            _ => {}
+        }
+    }
+
+    let full = repo_path.join(rel);
+    let meta = std::fs::metadata(&full)
+        .map_err(|e| AppError::Repo(format!("Cannot read file '{trimmed}': {e}")))?;
+    if meta.is_dir() {
+        return Err(AppError::InvalidInput(format!(
+            "Path '{trimmed}' is a directory"
+        )));
+    }
+    let total_size = meta.len();
+
+    let file = std::fs::File::open(&full)
+        .map_err(|e| AppError::Repo(format!("Cannot open file '{trimmed}': {e}")))?;
+    let mut buf = Vec::with_capacity((total_size as usize).min(MAX_WORKING_FILE_PREVIEW_BYTES + 1));
+    file.take((MAX_WORKING_FILE_PREVIEW_BYTES + 1) as u64)
+        .read_to_end(&mut buf)?;
+
+    let truncated = buf.len() > MAX_WORKING_FILE_PREVIEW_BYTES;
+    if truncated {
+        buf.truncate(MAX_WORKING_FILE_PREVIEW_BYTES);
+    }
+
+    let sample_len = buf.len().min(8192);
+    let is_binary = buf[..sample_len].contains(&0);
+    if is_binary {
+        return Ok(WorkingFileContent {
+            path: trimmed.to_string(),
+            content: String::new(),
+            size: total_size,
+            line_count: 0,
+            is_binary: true,
+            truncated: false,
+        });
+    }
+
+    let mut content = String::from_utf8_lossy(&buf).into_owned();
+    if truncated {
+        if let Some(pos) = content.rfind('\n') {
+            content.truncate(pos);
+        }
+    }
+    let line_count = if content.is_empty() {
+        0
+    } else {
+        content.lines().count()
+    };
+
+    Ok(WorkingFileContent {
+        path: trimmed.to_string(),
+        content,
+        size: total_size,
+        line_count,
+        is_binary: false,
+        truncated,
+    })
 }

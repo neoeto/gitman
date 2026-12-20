@@ -1,0 +1,826 @@
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { createVirtualizer } from "@tanstack/solid-virtual";
+import type { Language } from "@codemirror/language";
+import {
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Copy,
+  FileCode2,
+  FileSearch,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderTree,
+  History,
+  Loader2,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-solid";
+import { ipc } from "@/lib/ipc";
+import {
+  buildPathTree,
+  collectGenericFolderKeys,
+  type GenericTreeFolder,
+  type GenericTreeNode,
+} from "@/lib/fileTree";
+import { getCachedLanguage, loadLanguage } from "@/lib/langLoader";
+import { highlightCodeLines } from "@/lib/syntaxHighlight";
+import type { RepoFileEntry, WorkingFileContent } from "@/lib/types";
+import {
+  activeRepoPath,
+  activeView,
+  handleError,
+  loadHistory,
+  notify,
+  prefs,
+  repoStatus,
+  setActiveView,
+  setBlameTarget,
+  setFileHistoryTarget,
+  setHistoryFileFilter,
+  t,
+} from "@/stores/appStore";
+import {
+  clampNumber,
+  LAYOUT_LIMITS,
+  layout,
+  persistLayout,
+  resetLayoutKey,
+  updateLayout,
+} from "@/stores/layoutStore";
+import { ResizeHandle } from "@/components/common/ResizeHandle";
+import { HighlightedLine } from "@/components/common/HighlightedLine";
+import {
+  ContextMenu,
+  type ContextMenuEntry,
+  type ContextMenuHeader,
+  preventContextMenuSelection,
+} from "@/components/common/ContextMenu";
+
+type FlatTreeRow =
+  | { kind: "folder"; depth: number; node: GenericTreeFolder<RepoFileEntry> }
+  | { kind: "file"; depth: number; key: string; name: string; entry: RepoFileEntry };
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function FilesView() {
+  const [files, setFiles] = createSignal<RepoFileEntry[]>([]);
+  const [loadingList, setLoadingList] = createSignal(false);
+  const [filterText, setFilterText] = createSignal("");
+  const [collapsedFolders, setCollapsedFolders] = createSignal<Set<string>>(new Set());
+
+  const [selectedPath, setSelectedPath] = createSignal<string | null>(null);
+  const [fileData, setFileData] = createSignal<WorkingFileContent | null>(null);
+  const [loadingFile, setLoadingFile] = createSignal(false);
+  const [syntaxLang, setSyntaxLang] = createSignal<Language | null>(null);
+
+  const [fileMenu, setFileMenu] = createSignal<{
+    entry: RepoFileEntry;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  let containerRef: HTMLDivElement | undefined;
+  let treeScrollRef: HTMLDivElement | undefined;
+  let leftDragStartWidth = layout.filesLeftWidth;
+  let listSeq = 0;
+  let fileSeq = 0;
+  let langSeq = 0;
+
+  const clampLeftWidth = (next: number) => {
+    const totalW = containerRef?.clientWidth ?? window.innerWidth;
+    const dynamicMax = Math.min(
+      LAYOUT_LIMITS.filesLeftWidth.max,
+      Math.max(LAYOUT_LIMITS.filesLeftWidth.min, totalW - 360)
+    );
+    return Math.round(clampNumber(next, LAYOUT_LIMITS.filesLeftWidth.min, dynamicMax));
+  };
+
+  // Map working tree git status per file for subtle status dot badges
+  const statusMap = createMemo(() => {
+    const map = new Map<string, "conflicted" | "staged" | "unstaged" | "untracked">();
+    const st = repoStatus();
+    if (!st) return map;
+    for (const f of st.untracked) map.set(f.path, "untracked");
+    for (const f of st.unstaged) map.set(f.path, "unstaged");
+    for (const f of st.staged) map.set(f.path, "staged");
+    for (const f of st.conflicted) map.set(f.path, "conflicted");
+    return map;
+  });
+
+  const selectedEntry = createMemo(() => {
+    const sp = selectedPath();
+    if (!sp) return null;
+    return files().find((f) => f.path === sp) ?? null;
+  });
+
+  const filteredFiles = createMemo(() => {
+    const q = filterText().trim().toLowerCase();
+    if (!q) return files();
+    return files().filter((f) => f.path.toLowerCase().includes(q));
+  });
+
+  const treeNodes = createMemo(() => buildPathTree(filteredFiles(), true));
+
+  const flatRows = createMemo<FlatTreeRow[]>(() => {
+    const rows: FlatTreeRow[] = [];
+    const searching = filterText().trim().length > 0;
+    const collapsed = collapsedFolders();
+
+    const walk = (nodes: GenericTreeNode<RepoFileEntry>[], depth: number) => {
+      for (const node of nodes) {
+        if (node.kind === "folder") {
+          rows.push({ kind: "folder", depth, node });
+          if (searching || !collapsed.has(node.key)) {
+            walk(node.children, depth + 1);
+          }
+        } else {
+          rows.push({
+            kind: "file",
+            depth,
+            key: node.key,
+            name: node.name,
+            entry: node.item,
+          });
+        }
+      }
+    };
+    walk(treeNodes(), 0);
+    return rows;
+  });
+
+  const treeVirtualizer = createVirtualizer({
+    get count() {
+      return flatRows().length;
+    },
+    getScrollElement: () => treeScrollRef ?? null,
+    estimateSize: () => 26,
+    overscan: 16,
+  });
+
+  const refreshFiles = async (repoPath?: string) => {
+    const p = repoPath ?? activeRepoPath();
+    if (!p) {
+      setFiles([]);
+      setSelectedPath(null);
+      setFileData(null);
+      return;
+    }
+    const seq = ++listSeq;
+    setLoadingList(true);
+    try {
+      const list = await ipc.listRepoFiles(p);
+      if (seq !== listSeq) return;
+      setFiles(list);
+      // If current selected file was deleted, clear selection
+      const cur = selectedPath();
+      if (cur && !list.some((f) => f.path === cur)) {
+        setSelectedPath(null);
+        setFileData(null);
+      }
+    } catch (err) {
+      if (seq === listSeq) handleError(err);
+    } finally {
+      if (seq === listSeq) setLoadingList(false);
+    }
+  };
+
+  const openFile = async (path: string) => {
+    const p = activeRepoPath();
+    if (!p) return;
+    setSelectedPath(path);
+
+    // Load syntax language asynchronously
+    const lSeq = ++langSeq;
+    const cached = getCachedLanguage(path);
+    setSyntaxLang(cached ?? null);
+    if (!cached) {
+      void loadLanguage(path).then((lang) => {
+        if (lSeq === langSeq) setSyntaxLang(lang);
+      });
+    }
+
+    const seq = ++fileSeq;
+    setLoadingFile(true);
+    try {
+      const data = await ipc.readWorkingFile(p, path);
+      if (seq === fileSeq) setFileData(data);
+    } catch (err) {
+      if (seq === fileSeq) {
+        setFileData(null);
+        handleError(err);
+      }
+    } finally {
+      if (seq === fileSeq) setLoadingFile(false);
+    }
+  };
+
+  // Reload file tree when repository changes
+  createEffect(
+    on(activeRepoPath, (p) => {
+      setSelectedPath(null);
+      setFileData(null);
+      setFilterText("");
+      setCollapsedFolders(new Set<string>());
+      if (p) {
+        void refreshFiles(p);
+      } else {
+        setFiles([]);
+      }
+    })
+  );
+
+  // Refresh file list & selected file content when working tree status updates while visible
+  createEffect(
+    on(
+      repoStatus,
+      () => {
+        const p = activeRepoPath();
+        if (!p || activeView() !== "files") return;
+        void refreshFiles(p);
+        const cur = selectedPath();
+        if (cur) void openFile(cur);
+      },
+      { defer: true }
+    )
+  );
+
+  // Re-measure virtualizer when switching back to Files view
+  createEffect(
+    on(
+      activeView,
+      (v) => {
+        if (v === "files") {
+          requestAnimationFrame(() => treeVirtualizer.measure());
+        }
+      },
+      { defer: true }
+    )
+  );
+
+  const toggleFolder = (key: string) => {
+    setCollapsedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const expandAll = () => setCollapsedFolders(new Set<string>());
+  const collapseAll = () => {
+    setCollapsedFolders(new Set(collectGenericFolderKeys(treeNodes())));
+  };
+
+  const contentLines = createMemo(() => {
+    const data = fileData();
+    if (!data || data.isBinary || !data.content) return [];
+    return data.content.split(/\r?\n/);
+  });
+
+  const highlightedLines = createMemo(() => {
+    const data = fileData();
+    if (!data || data.isBinary || !data.content) return [];
+    return highlightCodeLines(data.content, syntaxLang());
+  });
+
+  const statusDotColor = (st: "conflicted" | "staged" | "unstaged" | "untracked") => {
+    switch (st) {
+      case "conflicted":
+        return "var(--danger)";
+      case "staged":
+        return "var(--success)";
+      case "unstaged":
+        return "var(--warning)";
+      case "untracked":
+        return "var(--accent)";
+    }
+  };
+
+  const fileMenuHeader = (): ContextMenuHeader | undefined => {
+    const m = fileMenu();
+    if (!m) return undefined;
+    return {
+      badge: m.entry.tracked ? "FILE" : "UNTRACKED",
+      badgeColor: m.entry.tracked ? "var(--accent)" : "var(--warning)",
+      title: m.entry.path,
+    };
+  };
+
+  const buildFileMenuItems = (): ContextMenuEntry[] => {
+    const m = fileMenu();
+    const p = activeRepoPath();
+    if (!m || !p) return [];
+    const entry = m.entry;
+    const sep = p.includes("\\") ? "\\" : "/";
+    const fullPath = `${p.replace(/[\\/]$/, "")}${sep}${entry.path.replace(/\//g, sep)}`;
+
+    const items: ContextMenuEntry[] = [];
+    if (entry.tracked) {
+      items.push(
+        {
+          kind: "item",
+          label: t("fileHistory"),
+          icon: <History size={13} style={{ color: "var(--accent)" }} />,
+          accent: true,
+          onSelect: () => setFileHistoryTarget({ filePath: entry.path }),
+        },
+        {
+          kind: "item",
+          label: t("blame"),
+          icon: <FileSearch size={13} class="opacity-75" />,
+          onSelect: () => setBlameTarget({ filePath: entry.path, rev: null }),
+        },
+        {
+          kind: "item",
+          label: t("viewInHistory"),
+          icon: <Search size={13} class="opacity-75" />,
+          onSelect: () => {
+            setHistoryFileFilter(entry.path);
+            setActiveView("history");
+            void loadHistory(true);
+          },
+        },
+        { kind: "separator" }
+      );
+    }
+
+    items.push(
+      {
+        kind: "item",
+        label: t("revealInFinder"),
+        icon: <FolderOpen size={13} class="opacity-75" />,
+        onSelect: () => void ipc.revealInFileManager(p, entry.path).catch(handleError),
+      },
+      {
+        kind: "item",
+        label: t("copyRelativePath"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          void navigator.clipboard.writeText(entry.path);
+          notify("info", `${t("copiedToClipboard")}: ${entry.path}`);
+        },
+      },
+      {
+        kind: "item",
+        label: t("copyFullPath"),
+        icon: <Copy size={13} class="opacity-75" />,
+        onSelect: () => {
+          void navigator.clipboard.writeText(fullPath);
+          notify("info", `${t("copiedToClipboard")}: ${fullPath}`);
+        },
+      }
+    );
+    return items;
+  };
+
+  return (
+    <div ref={containerRef} class="flex h-full min-h-0 overflow-hidden">
+      {/* Left: Checked-out File Directory Tree */}
+      <div
+        class="glass-panel flex shrink-0 flex-col overflow-hidden rounded-2xl"
+        style={{ width: `${layout.filesLeftWidth}px` }}
+      >
+        <div
+          class="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2"
+          style={{ "border-color": "var(--divider)" }}
+        >
+          <div class="flex min-w-0 items-center gap-1.5">
+            <FolderTree size={14} style={{ color: "var(--accent)" }} />
+            <span class="text-[12px] font-semibold truncate">{t("files")}</span>
+            <span
+              class="rounded-full px-1.5 py-0.2 text-[10px] font-mono text-[var(--text-muted)]"
+              style={{ background: "var(--glass-pill-bg)" }}
+            >
+              {filteredFiles().length}
+            </span>
+          </div>
+          <div class="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              class="glass-btn !p-1"
+              title={t("expandAllFolders")}
+              onClick={expandAll}
+            >
+              <ChevronsUpDown size={12} />
+            </button>
+            <button
+              type="button"
+              class="glass-btn !p-1"
+              title={t("collapseAllFolders")}
+              onClick={collapseAll}
+            >
+              <ChevronsDownUp size={12} />
+            </button>
+            <button
+              type="button"
+              class="glass-btn !p-1"
+              title={t("filesRefresh")}
+              onClick={() => void refreshFiles()}
+            >
+              <RefreshCw size={12} class={loadingList() ? "animate-spin" : ""} />
+            </button>
+          </div>
+        </div>
+
+        {/* Filter input */}
+        <div class="shrink-0 border-b px-2 py-1.5" style={{ "border-color": "var(--divider)" }}>
+          <div class="relative flex items-center">
+            <Search size={12} class="pointer-events-none absolute left-2 opacity-50" />
+            <input
+              class="glass-input w-full !py-1 !pl-7 !pr-6 text-[11.5px]"
+              placeholder={t("filesSearchPlaceholder")}
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              autocorrect="off"
+              value={filterText()}
+              onInput={(e) => setFilterText(e.currentTarget.value)}
+            />
+            <Show when={filterText().length > 0}>
+              <button
+                type="button"
+                class="absolute right-1.5 rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                onClick={() => setFilterText("")}
+              >
+                <X size={11} />
+              </button>
+            </Show>
+          </div>
+        </div>
+
+        {/* Virtualized Directory Tree */}
+        <div ref={treeScrollRef} class="min-h-0 flex-1 overflow-auto p-1.5">
+          <Show
+            when={!loadingList() || files().length > 0}
+            fallback={
+              <div class="flex items-center justify-center gap-2 py-10 text-[12px] text-[var(--text-muted)]">
+                <Loader2 size={14} class="animate-spin" />
+                <span>{t("filesLoadingList")}</span>
+              </div>
+            }
+          >
+            <Show
+              when={flatRows().length > 0}
+              fallback={
+                <div class="px-3 py-10 text-center text-[12px] text-[var(--text-muted)]">
+                  {files().length === 0 ? t("filesEmpty") : t("filesNoMatch")}
+                </div>
+              }
+            >
+              <div
+                style={{
+                  height: `${treeVirtualizer.getTotalSize()}px`,
+                  width: "100%",
+                  position: "relative",
+                }}
+              >
+                <For each={treeVirtualizer.getVirtualItems()}>
+                  {(vItem) => {
+                    const row = () => flatRows()[vItem.index];
+                    return (
+                      <Show when={row()}>
+                        {(r) => (
+                          <div
+                            style={{
+                              position: "absolute",
+                              top: 0,
+                              left: 0,
+                              width: "100%",
+                              height: `${vItem.size}px`,
+                              transform: `translateY(${vItem.start}px)`,
+                            }}
+                          >
+                            <Show
+                              when={r().kind === "folder"}
+                              fallback={(() => {
+                                const fileRow = r() as Extract<FlatTreeRow, { kind: "file" }>;
+                                const isSel = () => selectedPath() === fileRow.entry.path;
+                                const isMenuTarget = () =>
+                                  fileMenu()?.entry.path === fileRow.entry.path;
+                                const st = () => statusMap().get(fileRow.entry.path);
+                                return (
+                                  <div
+                                    class={`group flex h-full items-center gap-1.5 rounded-lg pr-2 text-[12px] cursor-pointer select-none ${
+                                      isSel()
+                                        ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                                        : "hover:bg-black/5 dark:hover:bg-white/5"
+                                    }`}
+                                    style={{
+                                      "padding-left": `${8 + fileRow.depth * 14}px`,
+                                      "box-shadow": isMenuTarget()
+                                        ? "inset 0 0 0 1px var(--accent)"
+                                        : undefined,
+                                    }}
+                                    title={fileRow.entry.path}
+                                    onClick={() => void openFile(fileRow.entry.path)}
+                                    onMouseDown={preventContextMenuSelection}
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      window.getSelection()?.removeAllRanges();
+                                      setFileMenu({
+                                        entry: fileRow.entry,
+                                        x: e.clientX,
+                                        y: e.clientY,
+                                      });
+                                    }}
+                                  >
+                                    <FileCode2 size={12.5} class="shrink-0 opacity-70" />
+                                    <span class="truncate flex-1">{fileRow.name}</span>
+                                    <Show when={st()}>
+                                      {(state) => (
+                                        <span
+                                          class="h-1.5 w-1.5 shrink-0 rounded-full"
+                                          style={{ background: statusDotColor(state()) }}
+                                        />
+                                      )}
+                                    </Show>
+                                    <Show when={fileRow.entry.tracked}>
+                                      <button
+                                        type="button"
+                                        class="hidden group-hover:inline-flex shrink-0 rounded p-0.5 text-[var(--text-secondary)] hover:bg-black/10 dark:hover:bg-white/10 hover:text-[var(--accent)] cursor-pointer"
+                                        title={t("fileHistory")}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setFileHistoryTarget({ filePath: fileRow.entry.path });
+                                        }}
+                                      >
+                                        <History size={11.5} />
+                                      </button>
+                                    </Show>
+                                  </div>
+                                );
+                              })()}
+                            >
+                              {(() => {
+                                const folderRow = r() as Extract<FlatTreeRow, { kind: "folder" }>;
+                                const isOpen = () =>
+                                  filterText().trim().length > 0 ||
+                                  !collapsedFolders().has(folderRow.node.key);
+                                return (
+                                  <div
+                                    class="flex h-full items-center gap-1 rounded-lg pr-2 text-[12px] cursor-pointer select-none hover:bg-black/5 dark:hover:bg-white/5"
+                                    style={{ "padding-left": `${6 + folderRow.depth * 14}px` }}
+                                    onClick={() => toggleFolder(folderRow.node.key)}
+                                  >
+                                    <ChevronRight
+                                      size={12}
+                                      class={`chevron-rot shrink-0 opacity-60 ${
+                                        isOpen() ? "open" : ""
+                                      }`}
+                                    />
+                                    <Show
+                                      when={isOpen()}
+                                      fallback={<Folder size={13} class="shrink-0 opacity-75" style={{ color: "var(--accent)" }} />}
+                                    >
+                                      <FolderOpen size={13} class="shrink-0 opacity-85" style={{ color: "var(--accent)" }} />
+                                    </Show>
+                                    <span class="truncate flex-1 font-medium">
+                                      {folderRow.node.name}
+                                    </span>
+                                    <span class="shrink-0 text-[10px] font-mono opacity-45">
+                                      {folderRow.node.fileCount}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
+                            </Show>
+                          </div>
+                        )}
+                      </Show>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+          </Show>
+        </div>
+      </div>
+
+      <ResizeHandle
+        orientation="vertical"
+        variant="gap"
+        title={t("resizeWidthHint")}
+        onDragStart={() => {
+          leftDragStartWidth = layout.filesLeftWidth;
+        }}
+        onDrag={(dx) => {
+          updateLayout("filesLeftWidth", clampLeftWidth(leftDragStartWidth + dx));
+        }}
+        onDragEnd={persistLayout}
+        onStep={(step) => {
+          updateLayout("filesLeftWidth", clampLeftWidth(layout.filesLeftWidth + step), true);
+        }}
+        onReset={() => resetLayoutKey("filesLeftWidth")}
+      />
+
+      {/* Right: Syntax-highlighted File Content Viewer */}
+      <div class="glass-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
+        <Show
+          when={selectedPath()}
+          fallback={
+            <div class="flex flex-1 flex-col items-center justify-center gap-2.5 p-8 text-center text-[var(--text-muted)]">
+              <FileText size={32} class="opacity-35" />
+              <p class="max-w-sm text-[12.5px]">{t("filesSelectPrompt")}</p>
+            </div>
+          }
+        >
+          {(curPath) => (
+            <>
+              {/* File Toolbar */}
+              <div
+                class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
+                style={{ "border-color": "var(--divider)" }}
+              >
+                <div class="flex min-w-0 items-center gap-2">
+                  <FileCode2 size={14} class="shrink-0" style={{ color: "var(--accent)" }} />
+                  <span class="truncate font-mono text-[12px] font-medium select-text">
+                    {curPath()}
+                  </span>
+                  <Show when={selectedEntry() && !selectedEntry()!.tracked}>
+                    <span
+                      class="shrink-0 rounded-full px-1.5 py-0.2 text-[10px] font-medium"
+                      style={{
+                        background: "var(--warning-soft, rgba(245, 158, 11, 0.16))",
+                        color: "var(--warning)",
+                      }}
+                    >
+                      {t("filesUntracked")}
+                    </span>
+                  </Show>
+                  <Show when={fileData()}>
+                    {(d) => (
+                      <span class="shrink-0 text-[11px] font-mono text-[var(--text-muted)]">
+                        {formatFileSize(d().size)}
+                        <Show when={!d().isBinary}>
+                          {" · "}
+                          {t("filesLines").replace("{count}", String(d().lineCount))}
+                        </Show>
+                      </span>
+                    )}
+                  </Show>
+                </div>
+
+                <div class="flex shrink-0 items-center gap-1.5">
+                  <Show when={selectedEntry()?.tracked ?? true}>
+                    <button
+                      type="button"
+                      class="glass-btn glass-btn-primary !py-1 !px-2.5 text-[11.5px]"
+                      onClick={() => setFileHistoryTarget({ filePath: curPath() })}
+                    >
+                      <History size={12.5} />
+                      <span>{t("fileHistory")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="glass-btn !py-1 !px-2 text-[11.5px]"
+                      onClick={() => setBlameTarget({ filePath: curPath(), rev: null })}
+                    >
+                      <FileSearch size={12.5} />
+                      <span>{t("blame")}</span>
+                    </button>
+                  </Show>
+                  <Show when={fileData() && !fileData()!.isBinary && fileData()!.content}>
+                    <button
+                      type="button"
+                      class="glass-btn !p-1.5"
+                      title={t("filesCopyContent")}
+                      onClick={() => {
+                        const text = fileData()?.content ?? "";
+                        void navigator.clipboard.writeText(text);
+                        notify("info", t("filesContentCopied"));
+                      }}
+                    >
+                      <Copy size={12.5} />
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    class="glass-btn !p-1.5"
+                    title={t("revealInFinder")}
+                    onClick={() => {
+                      const p = activeRepoPath();
+                      if (p) void ipc.revealInFileManager(p, curPath()).catch(handleError);
+                    }}
+                  >
+                    <FolderOpen size={12.5} />
+                  </button>
+                </div>
+              </div>
+
+              <Show when={fileData()?.truncated}>
+                <div
+                  class="shrink-0 border-b px-3 py-1 text-[11px]"
+                  style={{
+                    "border-color": "var(--divider)",
+                    background: "var(--warning-soft, rgba(245, 158, 11, 0.14))",
+                    color: "var(--warning)",
+                  }}
+                >
+                  {t("filesTruncatedNotice")}
+                </div>
+              </Show>
+
+              {/* Content area */}
+              <div class="min-h-0 flex-1 overflow-hidden p-2">
+                <Show
+                  when={!loadingFile()}
+                  fallback={
+                    <div class="flex h-full items-center justify-center gap-2 text-[12px] text-[var(--text-muted)]">
+                      <Loader2 size={15} class="animate-spin" />
+                      <span>{t("filesLoadingContent")}</span>
+                    </div>
+                  }
+                >
+                  <Show when={fileData()}>
+                    {(data) => (
+                      <Show
+                        when={!data().isBinary}
+                        fallback={
+                          <div class="glass-content flex h-full flex-col items-center justify-center gap-3 rounded-xl p-8 text-center">
+                            <FileCode2 size={32} class="opacity-40" />
+                            <div class="text-[13px] font-medium">{t("filesBinaryNotice")}</div>
+                            <div class="text-[11.5px] font-mono text-[var(--text-muted)]">
+                              {curPath()} · {formatFileSize(data().size)}
+                            </div>
+                            <div class="mt-1 flex items-center gap-2">
+                              <button
+                                type="button"
+                                class="glass-btn text-[12px]"
+                                onClick={() => {
+                                  const p = activeRepoPath();
+                                  if (p) void ipc.revealInFileManager(p, curPath()).catch(handleError);
+                                }}
+                              >
+                                <FolderOpen size={13} />
+                                <span>{t("revealInFinder")}</span>
+                              </button>
+                              <Show when={selectedEntry()?.tracked ?? true}>
+                                <button
+                                  type="button"
+                                  class="glass-btn glass-btn-primary text-[12px]"
+                                  onClick={() => setFileHistoryTarget({ filePath: curPath() })}
+                                >
+                                  <History size={13} />
+                                  <span>{t("fileHistory")}</span>
+                                </button>
+                              </Show>
+                            </div>
+                          </div>
+                        }
+                      >
+                        <div
+                          class="glass-content h-full overflow-auto rounded-xl font-mono select-text"
+                          style={{ "font-size": `${prefs().fontSize}px` }}
+                        >
+                          <table class="w-full border-collapse">
+                            <tbody>
+                              <For each={contentLines()}>
+                                {(line, idx) => (
+                                  <tr class="hover:bg-black/5 dark:hover:bg-white/5">
+                                    <td
+                                      class="w-12 border-r px-2 text-right opacity-45 select-none align-top"
+                                      style={{ "border-color": "var(--divider)" }}
+                                    >
+                                      {idx() + 1}
+                                    </td>
+                                    <td class="whitespace-pre pl-3 pr-4 text-[var(--text-primary)]">
+                                      <HighlightedLine
+                                        tokens={highlightedLines()[idx()]}
+                                        fallback={line}
+                                      />
+                                    </td>
+                                  </tr>
+                                )}
+                              </For>
+                            </tbody>
+                          </table>
+                        </div>
+                      </Show>
+                    )}
+                  </Show>
+                </Show>
+              </div>
+            </>
+          )}
+        </Show>
+      </div>
+
+      <ContextMenu
+        open={fileMenu() !== null}
+        x={fileMenu()?.x ?? 0}
+        y={fileMenu()?.y ?? 0}
+        header={fileMenuHeader()}
+        items={buildFileMenuItems()}
+        onClose={() => setFileMenu(null)}
+      />
+    </div>
+  );
+}

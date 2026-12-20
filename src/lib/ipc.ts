@@ -25,6 +25,7 @@ import type {
   ReflogEntry,
   RemoteInfo,
   RepoEntry,
+  RepoFileEntry,
   RepoGroup,
   RepoStatus,
   RewordCommitResult,
@@ -33,6 +34,7 @@ import type {
   StashItem,
   SubmoduleInfo,
   TabEntry,
+  WorkingFileContent,
   WorkspaceConfig,
   WorktreeInfo,
 } from "./types";
@@ -215,6 +217,10 @@ export const ipc = {
     invoke<FileHistoryPage>("get_file_history", { repoPath, filePath, limit, skip }),
   readFileContent: (repoPath: string, filePath: string, rev?: string | null) =>
     invoke<string>("read_file_content", { repoPath, filePath, rev: rev ?? null }),
+  listRepoFiles: (repoPath: string) =>
+    invoke<RepoFileEntry[]>("list_repo_files", { repoPath }),
+  readWorkingFile: (repoPath: string, filePath: string) =>
+    invoke<WorkingFileContent>("read_working_file", { repoPath, filePath }),
 
   // Refs, remotes, stash
   listRefs: (repoPath: string) => invoke<RefItem[]>("list_refs", { repoPath }),

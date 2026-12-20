@@ -1,7 +1,7 @@
 use gitman_lib::git::env::discover_git;
 use gitman_lib::git::gix_reader::{
-    compare_commits, get_compare_file_diff, get_file_history, inspect_repo_dirs,
-    load_history_page, HistoryQuery,
+    compare_commits, get_compare_file_diff, get_file_history, inspect_repo_dirs, list_repo_files,
+    load_history_page, read_working_file, HistoryQuery,
 };
 use gitman_lib::git::ops_conflict::{detect_operation_state, get_conflict_content, resolve_conflict};
 use gitman_lib::git::ops_rebase::{
@@ -1158,4 +1158,54 @@ async fn submodule_list_deinit_update_and_sync() {
 
     let _ = std::fs::remove_dir_all(&main_repo);
     let _ = std::fs::remove_dir_all(&sub_origin);
+}
+
+#[tokio::test]
+async fn list_repo_files_and_read_working_file_checks() {
+    let repo = temp_repo_dir("files-view");
+    let runner = init_repo_with_commit(&repo).await;
+
+    // Create nested tracked file, untracked file, ignored file, and binary file
+    std::fs::create_dir_all(repo.join("src/utils")).unwrap();
+    std::fs::write(repo.join(".gitignore"), "ignored.log\n").unwrap();
+    std::fs::write(repo.join("src/utils/helper.rs"), "pub fn hi() {}\n").unwrap();
+    std::fs::write(repo.join("ignored.log"), "secret\n").unwrap();
+    std::fs::write(repo.join("blob.bin"), [0u8, 159, 146, 150, 0, 1]).unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "add files", false, false, true)
+        .await
+        .unwrap();
+
+    // Untracked non-ignored file
+    std::fs::write(repo.join("notes.md"), "# Hello\nWorld\n").unwrap();
+
+    let files = list_repo_files(&runner, &repo).await.unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&"app.txt"));
+    assert!(paths.contains(&"src/utils/helper.rs"));
+    assert!(paths.contains(&"notes.md"));
+    assert!(paths.contains(&"blob.bin"));
+    assert!(!paths.contains(&"ignored.log"));
+
+    let notes = files.iter().find(|f| f.path == "notes.md").unwrap();
+    assert!(!notes.tracked);
+    let helper = files.iter().find(|f| f.path == "src/utils/helper.rs").unwrap();
+    assert!(helper.tracked);
+
+    // Read text file
+    let content = read_working_file(&repo, "notes.md").unwrap();
+    assert!(!content.is_binary);
+    assert!(!content.truncated);
+    assert_eq!(content.line_count, 2);
+    assert!(content.content.contains("# Hello"));
+
+    // Read binary file
+    let bin = read_working_file(&repo, "blob.bin").unwrap();
+    assert!(bin.is_binary);
+    assert!(bin.content.is_empty());
+
+    // Reject path traversal
+    assert!(read_working_file(&repo, "../outside.txt").is_err());
+
+    let _ = std::fs::remove_dir_all(&repo);
 }
