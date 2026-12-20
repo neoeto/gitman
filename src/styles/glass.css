@@ -88,8 +88,15 @@
   --syn-comment: #8c8c8c;
   --syn-meta: #9e880d;
 
-  --scrollbar-thumb: rgba(15, 23, 42, 0.18);
-  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.34);
+  --scrollbar-size: 6px;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(100, 116, 139, 0.34));
+  --scrollbar-thumb-h: linear-gradient(90deg, rgba(255, 255, 255, 0.78), rgba(100, 116, 139, 0.34));
+  --scrollbar-thumb-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(2, 132, 199, 0.44));
+  --scrollbar-thumb-hover-h: linear-gradient(90deg, rgba(255, 255, 255, 0.92), rgba(2, 132, 199, 0.44));
+  --scrollbar-thumb-active: linear-gradient(180deg, rgba(56, 189, 248, 0.72), rgba(2, 132, 199, 0.68));
+  --scrollbar-thumb-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.72), 0 1px 2px rgba(15, 23, 42, 0.14);
+  --scrollbar-thumb-shadow-hover: inset 0 0 0 0.75px rgba(255, 255, 255, 0.88), 0 1px 4px rgba(2, 132, 199, 0.24);
 
   /* Solid fallback palette */
   --solid-app: #f1f5f9;
@@ -206,8 +213,13 @@
   --syn-comment: #7a7e85;
   --syn-meta: #b3ae60;
 
-  --scrollbar-thumb: rgba(241, 245, 249, 0.2);
-  --scrollbar-thumb-hover: rgba(241, 245, 249, 0.38);
+  --scrollbar-thumb: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(148, 163, 184, 0.18));
+  --scrollbar-thumb-h: linear-gradient(90deg, rgba(255, 255, 255, 0.28), rgba(148, 163, 184, 0.18));
+  --scrollbar-thumb-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.46), rgba(56, 189, 248, 0.38));
+  --scrollbar-thumb-hover-h: linear-gradient(90deg, rgba(255, 255, 255, 0.46), rgba(56, 189, 248, 0.38));
+  --scrollbar-thumb-active: linear-gradient(180deg, rgba(56, 189, 248, 0.7), rgba(14, 165, 233, 0.58));
+  --scrollbar-thumb-shadow: inset 0 0 0 0.75px rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.34);
+  --scrollbar-thumb-shadow-hover: inset 0 0 0 0.75px rgba(255, 255, 255, 0.38), 0 1px 5px rgba(56, 189, 248, 0.28);
 
   --solid-app: #0f172a;
   --solid-surface: #1e293b;
@@ -250,6 +262,21 @@
 :root[data-glass="frosted"] {
   --glass-blur: blur(12px) saturate(140%);
   --glass-blur-heavy: blur(16px) saturate(145%);
+  --scrollbar-thumb: rgba(15, 23, 42, 0.2);
+  --scrollbar-thumb-h: rgba(15, 23, 42, 0.2);
+  --scrollbar-thumb-hover: rgba(2, 132, 199, 0.38);
+  --scrollbar-thumb-hover-h: rgba(2, 132, 199, 0.38);
+  --scrollbar-thumb-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+  --scrollbar-thumb-shadow-hover: inset 0 0 0 0.5px rgba(255, 255, 255, 0.7);
+}
+
+:root[data-glass="frosted"][data-resolved-theme="dark"] {
+  --scrollbar-thumb: rgba(241, 245, 249, 0.22);
+  --scrollbar-thumb-h: rgba(241, 245, 249, 0.22);
+  --scrollbar-thumb-hover: rgba(56, 189, 248, 0.42);
+  --scrollbar-thumb-hover-h: rgba(56, 189, 248, 0.42);
+  --scrollbar-thumb-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-shadow-hover: inset 0 0 0 0.5px rgba(255, 255, 255, 0.28);
 }
 
 /* Solid mode: zero blur overhead, max contrast */
@@ -266,6 +293,21 @@
   --glass-blur-heavy: none;
   --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   --glass-shadow-float: 0 18px 42px rgba(0, 0, 0, 0.22);
+  --scrollbar-thumb: rgba(15, 23, 42, 0.2);
+  --scrollbar-thumb-h: rgba(15, 23, 42, 0.2);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.36);
+  --scrollbar-thumb-hover-h: rgba(15, 23, 42, 0.36);
+  --scrollbar-thumb-active: rgba(2, 132, 199, 0.58);
+  --scrollbar-thumb-shadow: none;
+  --scrollbar-thumb-shadow-hover: none;
+}
+
+:root[data-glass="solid"][data-resolved-theme="dark"] {
+  --scrollbar-thumb: rgba(241, 245, 249, 0.22);
+  --scrollbar-thumb-h: rgba(241, 245, 249, 0.22);
+  --scrollbar-thumb-hover: rgba(241, 245, 249, 0.38);
+  --scrollbar-thumb-hover-h: rgba(241, 245, 249, 0.38);
+  --scrollbar-thumb-active: rgba(56, 189, 248, 0.62);
 }
 
 /* Keep custom global background visible in solid mode without blur cost */
