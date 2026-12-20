@@ -38,6 +38,7 @@ import type { RefItem, RemoteInfo, RepoEntry, StashItem, SubmoduleInfo } from "@
 import {
   activeRepoPath,
   busyTask,
+  confirmRemoveRepository,
   fetchActiveRepo,
   handleError,
   notify,
@@ -377,6 +378,14 @@ export function Sidebar() {
             void navigator.clipboard.writeText(repo.path);
             notify("info", `${t("copiedToClipboard")}: ${repo.path}`);
           },
+        },
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("removeRepo"),
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => void confirmRemoveRepository(repo),
         },
       ];
     }
@@ -906,8 +915,19 @@ export function Sidebar() {
                       <FolderGit2 size={13} class="shrink-0 opacity-80" />
                       <span class="truncate flex-1">{repo.name}</span>
                       <Show when={repo.favorite}>
-                        <Star size={11} style={{ color: "var(--warning)" }} />
+                        <Star size={11} class="shrink-0" style={{ color: "var(--warning)" }} />
                       </Show>
+                      <button
+                        type="button"
+                        class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer shrink-0"
+                        title={t("removeRepo")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void confirmRemoveRepository(repo);
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
                     </div>
                   );
                 }}

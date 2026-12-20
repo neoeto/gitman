@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ipc } from "@/lib/ipc";
 import { tr, type I18nKey } from "@/lib/i18n";
 import { promptGitAuth } from "@/stores/authStore";
+import { confirmDialog } from "@/stores/dialogStore";
 import type {
   AppErrorPayload,
   BisectState,
@@ -524,6 +525,61 @@ export async function closeTab(tabId: string) {
     setSubmodules([]);
     setHistoryRows([]);
   }
+}
+
+export async function removeRepository(path: string, displayName?: string) {
+  try {
+    await ipc.removeRepository(path);
+    const prevId = activeTabId();
+    const nextRepos = repos().filter((r) => r.path !== path);
+    const nextTabs = tabs().filter((t) => t.path !== path);
+    const nextActiveId =
+      prevId && nextTabs.some((t) => t.id === prevId)
+        ? prevId
+        : nextTabs[0]?.id ?? null;
+
+    batch(() => {
+      setRepos(nextRepos);
+      setTabs(nextTabs);
+      if (nextActiveId !== prevId) {
+        resetRepoScopedState();
+        setActiveTabId(nextActiveId);
+      }
+    });
+
+    if (nextActiveId && nextActiveId !== prevId) {
+      const nextTab = nextTabs.find((x) => x.id === nextActiveId);
+      if (nextTab) {
+        void ipc.watchRepo(nextTab.path).catch(() => {});
+      }
+      await refreshAllActiveRepo();
+    } else if (!nextActiveId) {
+      setRepoStatus(null);
+      setRefs([]);
+      setRemotes([]);
+      setStashes([]);
+      setWorktrees([]);
+      setSubmodules([]);
+      setHistoryRows([]);
+    }
+
+    const label = displayName || path.split(/[\\/]/).filter(Boolean).pop() || path;
+    notify("info", `${t("repoRemoved")}: ${label}`);
+  } catch (err) {
+    handleError(err);
+  }
+}
+
+export async function confirmRemoveRepository(repo: { name: string; path: string }) {
+  const ok = await confirmDialog({
+    title: t("removeRepoConfirmTitle"),
+    description: t("removeRepoConfirmDesc"),
+    detail: `${repo.name} · ${repo.path}`,
+    confirmLabel: t("removeRepo"),
+    danger: true,
+  });
+  if (!ok) return;
+  await removeRepository(repo.path, repo.name);
 }
 
 export async function refreshStatusAndOp(path?: string) {

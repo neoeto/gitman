@@ -13,6 +13,7 @@ import {
   PanelLeftOpen,
   Plus,
   Settings,
+  Trash2,
   X,
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -24,9 +25,11 @@ import {
   attachSheen,
   busyTask,
   closeTab,
+  confirmRemoveRepository,
   handleError,
   openPathAsTab,
   pushActiveRepo,
+  repos,
   repoStatus,
   setCloneModalOpen,
   setPaletteOpen,
@@ -131,7 +134,8 @@ export function TitleBar() {
     if (!m) return [];
     const tab = m.tab;
     const isActive = tab.id === activeTabId();
-    return [
+    const matchedRepo = repos().find((r) => r.path === tab.path);
+    const items: ContextMenuEntry[] = [
       ...buildRepoSyncMenuItems({
         isActiveRepo: isActive,
         beforeAction: isActive ? undefined : () => switchTab(tab.id),
@@ -151,6 +155,19 @@ export function TitleBar() {
         onSelect: () => void closeTab(tab.id),
       },
     ];
+    if (matchedRepo) {
+      items.push(
+        { kind: "separator" },
+        {
+          kind: "item",
+          label: t("removeRepo"),
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onSelect: () => void confirmRemoveRepository(matchedRepo),
+        }
+      );
+    }
+    return items;
   };
 
   return (
