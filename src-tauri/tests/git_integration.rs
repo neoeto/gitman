@@ -1,7 +1,7 @@
 use gitman_lib::git::env::discover_git;
 use gitman_lib::git::gix_reader::{
     compare_commits, get_compare_file_diff, get_file_history, inspect_repo_dirs, list_repo_files,
-    load_history_page, read_working_file, HistoryQuery,
+    load_history_page, read_working_file, write_working_file, HistoryQuery,
 };
 use gitman_lib::git::ops_conflict::{detect_operation_state, get_conflict_content, resolve_conflict};
 use gitman_lib::git::ops_rebase::{
@@ -1378,4 +1378,58 @@ async fn diff_context_lines_across_all_sources() {
     assert_eq!(stash_resp.lines[0].content, "worktree line 2");
 
     let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn read_and_write_working_file_safely() {
+    let repo = temp_repo_dir("write-working-file");
+    let outside = temp_repo_dir("write-working-outside");
+    let runner = init_repo_with_commit(&repo).await;
+
+    // Create a nested file with CRLF endings
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/note.txt"), "hello\r\nworld\r\n").unwrap();
+
+    // 1. Valid edit on tracked file updates disk, metadata, and git status
+    let saved = write_working_file(&repo, "app.txt", "line1\nline2-edited\nline3\nline4\n")
+        .expect("should write tracked working file");
+    assert_eq!(saved.path, "app.txt");
+    assert_eq!(saved.line_count, 4);
+    assert_eq!(saved.size, "line1\nline2-edited\nline3\nline4\n".len() as u64);
+    assert!(!saved.is_binary && !saved.truncated);
+
+    let reread = read_working_file(&repo, "app.txt").unwrap();
+    assert_eq!(reread.content, "line1\nline2-edited\nline3\nline4\n");
+
+    let st = get_status(&runner, &repo).await.unwrap();
+    assert!(st.unstaged.iter().any(|e| e.path == "app.txt"));
+
+    // 2. CRLF preservation round-trip
+    let crlf_saved = write_working_file(&repo, "src/note.txt", "alpha\r\nbeta\r\n").unwrap();
+    assert_eq!(crlf_saved.content, "alpha\r\nbeta\r\n");
+    assert_eq!(
+        std::fs::read(repo.join("src/note.txt")).unwrap(),
+        b"alpha\r\nbeta\r\n"
+    );
+
+    // 3. Reject invalid paths, directories, and .git internals
+    assert!(write_working_file(&repo, "", "x").is_err());
+    assert!(write_working_file(&repo, "../escape.txt", "x").is_err());
+    assert!(write_working_file(&repo, "/etc/passwd", "x").is_err());
+    assert!(write_working_file(&repo, ".git/config", "x").is_err());
+    assert!(write_working_file(&repo, "src", "x").is_err());
+    assert!(write_working_file(&repo, "nonexistent.txt", "x").is_err());
+
+    // 4. Reject symlink escaping outside the repository (Unix)
+    #[cfg(unix)]
+    {
+        let secret = outside.join("secret.txt");
+        std::fs::write(&secret, "original-secret").unwrap();
+        std::os::unix::fs::symlink(&secret, repo.join("escape_link.txt")).unwrap();
+        assert!(write_working_file(&repo, "escape_link.txt", "hacked").is_err());
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "original-secret");
+    }
+
+    let _ = std::fs::remove_dir_all(&repo);
+    let _ = std::fs::remove_dir_all(&outside);
 }

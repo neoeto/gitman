@@ -1,12 +1,16 @@
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { createVirtualizer } from "@tanstack/solid-virtual";
 import type { Language } from "@codemirror/language";
 import {
+  AlertTriangle,
+  ArrowRight,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  Eye,
   FileCode2,
+  FileDiff,
   FileSearch,
   FileText,
   Folder,
@@ -14,8 +18,14 @@ import {
   FolderTree,
   History,
   Loader2,
+  Pencil,
+  Redo2,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
+  Undo2,
+  WrapText,
   X,
 } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
@@ -31,11 +41,15 @@ import type { RepoFileEntry, WorkingFileContent } from "@/lib/types";
 import {
   activeRepoPath,
   activeView,
+  attachSheen,
   handleError,
   loadHistory,
   notify,
+  openFileInChanges,
   prefs,
+  refreshStatusAndOp,
   repoStatus,
+  setActiveConflictFile,
   setActiveView,
   setBlameTarget,
   setFileHistoryTarget,
@@ -43,6 +57,7 @@ import {
   t,
   worktreeChangeSeq,
 } from "@/stores/appStore";
+import { activeDialog, confirmDialog } from "@/stores/dialogStore";
 import {
   clampNumber,
   LAYOUT_LIMITS,
@@ -59,6 +74,12 @@ import {
   type ContextMenuHeader,
   preventContextMenuSelection,
 } from "@/components/common/ContextMenu";
+import {
+  FileCodeEditor,
+  type EditorCursorInfo,
+  type EditorHistoryInfo,
+  type FileCodeEditorHandle,
+} from "@/components/files/FileCodeEditor";
 
 type FlatTreeRow =
   | { kind: "folder"; depth: number; node: GenericTreeFolder<RepoFileEntry> }
@@ -92,6 +113,22 @@ function isSameFileContent(a: WorkingFileContent | null, b: WorkingFileContent):
   );
 }
 
+function detectLineEnding(text: string): "\r\n" | "\n" {
+  return text.includes("\r\n") ? "\r\n" : "\n";
+}
+
+function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
+function restoreLineEndings(text: string, eol: "\r\n" | "\n"): string {
+  return eol === "\r\n" ? text.replace(/\n/g, "\r\n") : text;
+}
+
+const isMacPlatform =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+const MOD_KEY_LABEL = isMacPlatform ? "⌘" : "Ctrl+";
+
 export function FilesView() {
   const [files, setFiles] = createSignal<RepoFileEntry[]>([]);
   const [loadingList, setLoadingList] = createSignal(false);
@@ -103,6 +140,25 @@ export function FilesView() {
   const [loadingFile, setLoadingFile] = createSignal(false);
   const [syntaxLang, setSyntaxLang] = createSignal<Language | null>(null);
 
+  // Lightweight inline editing state
+  const [editing, setEditing] = createSignal(false);
+  const [saving, setSaving] = createSignal(false);
+  const [wordWrap, setWordWrap] = createSignal(false);
+  const [lineEnding, setLineEnding] = createSignal<"\r\n" | "\n">("\n");
+  const [baselineContent, setBaselineContent] = createSignal("");
+  const [draftContent, setDraftContent] = createSignal("");
+  const [cursorInfo, setCursorInfo] = createSignal<EditorCursorInfo>({
+    line: 1,
+    col: 1,
+    lineCount: 1,
+  });
+  const [historyInfo, setHistoryInfo] = createSignal<EditorHistoryInfo>({
+    canUndo: false,
+    canRedo: false,
+  });
+  const [externalDiskChange, setExternalDiskChange] = createSignal<WorkingFileContent | null>(null);
+  const [externalDeleted, setExternalDeleted] = createSignal(false);
+
   const [fileMenu, setFileMenu] = createSignal<{
     entry: RepoFileEntry;
     x: number;
@@ -111,11 +167,36 @@ export function FilesView() {
 
   let containerRef: HTMLDivElement | undefined;
   let treeScrollRef: HTMLDivElement | undefined;
+  let editorHandle: FileCodeEditorHandle | undefined;
   let leftDragStartWidth = layout.filesLeftWidth;
   let listSeq = 0;
   let fileSeq = 0;
   let langSeq = 0;
   let staleWhileHidden = false;
+
+  const isDirty = createMemo(() => editing() && draftContent() !== baselineContent());
+
+  const canEditCurrentFile = createMemo(() => {
+    const data = fileData();
+    return !!data && !data.isBinary && !data.truncated && !loadingFile();
+  });
+
+  const currentFileGitStatus = createMemo(() => {
+    const sp = selectedPath();
+    if (!sp) return undefined;
+    return statusMap().get(sp);
+  });
+
+  const resetEditState = () => {
+    setEditing(false);
+    setSaving(false);
+    setBaselineContent("");
+    setDraftContent("");
+    setExternalDiskChange(null);
+    setExternalDeleted(false);
+    setHistoryInfo({ canUndo: false, canRedo: false });
+    editorHandle = undefined;
+  };
 
   const clampLeftWidth = (next: number) => {
     const totalW = containerRef?.clientWidth ?? window.innerWidth;
@@ -205,11 +286,18 @@ export function FilesView() {
       if (!areFileListsEqual(files(), list)) {
         setFiles(list);
       }
-      // If current selected file was deleted, clear selection
+      // If current selected file was deleted, clear selection unless user has unsaved edits
       const cur = selectedPath();
       if (cur && !list.some((f) => f.path === cur)) {
-        setSelectedPath(null);
-        setFileData(null);
+        if (editing() && isDirty()) {
+          setExternalDeleted(true);
+        } else {
+          resetEditState();
+          setSelectedPath(null);
+          setFileData(null);
+        }
+      } else if (cur && externalDeleted()) {
+        setExternalDeleted(false);
       }
     } catch (err) {
       if (seq === listSeq && !silent) handleError(err);
@@ -248,7 +336,34 @@ export function FilesView() {
     try {
       const data = await ipc.readWorkingFile(p, path);
       if (seq === fileSeq && activeRepoPath() === p && selectedPath() === path) {
-        if (!isSameFileContent(fileData(), data)) {
+        if (editing() && prevPath === path) {
+          if (data.isBinary || data.truncated) {
+            if (isDirty()) {
+              setExternalDiskChange(data);
+            } else {
+              resetEditState();
+              setFileData(data);
+            }
+          } else {
+            const nextNorm = normalizeLineEndings(data.content);
+            if (nextNorm === baselineContent()) {
+              if (!isSameFileContent(fileData(), data)) {
+                setFileData(data);
+              }
+              setExternalDiskChange(null);
+            } else if (!isDirty()) {
+              setFileData(data);
+              setLineEnding(detectLineEnding(data.content));
+              setBaselineContent(nextNorm);
+              setDraftContent(nextNorm);
+              setExternalDiskChange(null);
+              editorHandle?.replaceDocument(nextNorm);
+            } else {
+              setExternalDiskChange(data);
+            }
+          }
+          setExternalDeleted(false);
+        } else if (!isSameFileContent(fileData(), data)) {
           setFileData(data);
         }
       }
@@ -260,6 +375,111 @@ export function FilesView() {
     } finally {
       if (seq === fileSeq) setLoadingFile(false);
     }
+  };
+
+  const selectFile = async (path: string) => {
+    if (path === selectedPath()) return;
+    if (editing() && isDirty()) {
+      const ok = await confirmDialog({
+        title: t("filesUnsavedTitle"),
+        description: t("filesUnsavedSwitchDesc"),
+        detail: selectedPath() ?? undefined,
+        confirmLabel: t("filesDiscardUnsavedConfirm"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    resetEditState();
+    await openFile(path);
+  };
+
+  const enterEditMode = () => {
+    const data = fileData();
+    if (!data || data.isBinary || data.truncated || loadingFile()) return;
+    const eol = detectLineEnding(data.content);
+    const norm = normalizeLineEndings(data.content);
+    setLineEnding(eol);
+    setBaselineContent(norm);
+    setDraftContent(norm);
+    setExternalDiskChange(null);
+    setExternalDeleted(false);
+    setHistoryInfo({ canUndo: false, canRedo: false });
+    setEditing(true);
+  };
+
+  const exitEditMode = async (): Promise<boolean> => {
+    if (!editing()) return true;
+    if (isDirty()) {
+      const ok = await confirmDialog({
+        title: t("filesUnsavedTitle"),
+        description: t("filesUnsavedExitDesc"),
+        detail: selectedPath() ?? undefined,
+        confirmLabel: t("filesDiscardUnsavedConfirm"),
+        danger: true,
+      });
+      if (!ok) return false;
+    }
+    const pendingDisk = externalDiskChange();
+    resetEditState();
+    if (pendingDisk) {
+      setFileData(pendingDisk);
+    }
+    return true;
+  };
+
+  const saveFile = async () => {
+    const p = activeRepoPath();
+    const cur = selectedPath();
+    if (!p || !cur || !editing() || saving()) return;
+
+    const currentNorm = editorHandle?.getValue() ?? draftContent();
+    if (currentNorm === baselineContent() && !externalDiskChange()) return;
+
+    const payload = restoreLineEndings(currentNorm, lineEnding());
+    setSaving(true);
+    try {
+      const saved = await ipc.writeWorkingFile(p, cur, payload);
+      if (activeRepoPath() !== p || selectedPath() !== cur) return;
+      setFileData(saved);
+      setBaselineContent(currentNorm);
+      setDraftContent(currentNorm);
+      setExternalDiskChange(null);
+      setExternalDeleted(false);
+      notify("success", t("filesSaved"));
+      void refreshStatusAndOp(p);
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const revertUnsavedChanges = () => {
+    if (!editing() || !isDirty()) return;
+    const base = baselineContent();
+    setDraftContent(base);
+    editorHandle?.replaceDocument(base);
+    editorHandle?.focus();
+  };
+
+  const reloadExternalDiskChange = () => {
+    const disk = externalDiskChange();
+    if (!disk) return;
+    if (disk.isBinary || disk.truncated) {
+      resetEditState();
+      setFileData(disk);
+      return;
+    }
+    const eol = detectLineEnding(disk.content);
+    const norm = normalizeLineEndings(disk.content);
+    setFileData(disk);
+    setLineEnding(eol);
+    setBaselineContent(norm);
+    setDraftContent(norm);
+    setExternalDiskChange(null);
+    setExternalDeleted(false);
+    editorHandle?.replaceDocument(norm);
+    editorHandle?.focus();
   };
 
   const syncVisibleFilesSilently = (p: string) => {
@@ -274,6 +494,7 @@ export function FilesView() {
   createEffect(
     on(activeRepoPath, (p) => {
       staleWhileHidden = false;
+      resetEditState();
       setSelectedPath(null);
       setFileData(null);
       setFilterText("");
@@ -285,6 +506,45 @@ export function FilesView() {
       }
     })
   );
+
+  // Scoped keyboard shortcuts for Files view (Cmd/Ctrl+E to toggle edit, Cmd/Ctrl+S to save)
+  createEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeView() !== "files" || activeDialog()) return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+
+      if (key === "s" && editing()) {
+        e.preventDefault();
+        e.stopPropagation();
+        void saveFile();
+        return;
+      }
+
+      if (key === "e") {
+        const target = e.target as HTMLElement | null;
+        const isPlainInput =
+          !!target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT") &&
+          !target.closest(".cm-editor");
+        if (isPlainInput) return;
+
+        if (editing()) {
+          e.preventDefault();
+          e.stopPropagation();
+          void exitEditMode();
+        } else if (canEditCurrentFile()) {
+          e.preventDefault();
+          e.stopPropagation();
+          enterEditMode();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    onCleanup(() => window.removeEventListener("keydown", onKeyDown, true));
+  });
 
   // Silently refresh file list & selected file content when working tree changes while visible
   createEffect(
@@ -585,7 +845,7 @@ export function FilesView() {
                                         : undefined,
                                     }}
                                     title={fileRow.entry.path}
-                                    onClick={() => void openFile(fileRow.entry.path)}
+                                    onClick={() => void selectFile(fileRow.entry.path)}
                                     onMouseDown={preventContextMenuSelection}
                                     onContextMenu={(e) => {
                                       e.preventDefault();
@@ -600,7 +860,14 @@ export function FilesView() {
                                   >
                                     <FileCode2 size={12.5} class="shrink-0 opacity-70" />
                                     <span class="truncate flex-1">{fileRow.name}</span>
-                                    <Show when={st()}>
+                                    <Show when={isSel() && isDirty()}>
+                                      <span
+                                        class="h-2 w-2 shrink-0 rounded-full ring-2 ring-[var(--warning)]/30"
+                                        style={{ background: "var(--warning)" }}
+                                        title={t("filesUnsaved")}
+                                      />
+                                    </Show>
+                                    <Show when={!(isSel() && isDirty()) && st()}>
                                       {(state) => (
                                         <span
                                           class="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -710,6 +977,21 @@ export function FilesView() {
                   <span class="truncate font-mono text-[12px] font-medium select-text">
                     {curPath()}
                   </span>
+                  <Show when={isDirty()}>
+                    <span
+                      class="inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.2 text-[10px] font-medium"
+                      style={{
+                        background: "var(--warning-soft, rgba(245, 158, 11, 0.16))",
+                        color: "var(--warning)",
+                      }}
+                    >
+                      <span
+                        class="h-1.5 w-1.5 rounded-full"
+                        style={{ background: "var(--warning)" }}
+                      />
+                      {t("filesUnsaved")}
+                    </span>
+                  </Show>
                   <Show when={selectedEntry() && !selectedEntry()!.tracked}>
                     <span
                       class="shrink-0 rounded-full px-1.5 py-0.2 text-[10px] font-medium"
@@ -721,7 +1003,7 @@ export function FilesView() {
                       {t("filesUntracked")}
                     </span>
                   </Show>
-                  <Show when={fileData()}>
+                  <Show when={!editing() ? fileData() : null}>
                     {(d) => (
                       <span class="shrink-0 text-[11px] font-mono text-[var(--text-muted)]">
                         {formatFileSize(d().size)}
@@ -734,51 +1016,175 @@ export function FilesView() {
                   </Show>
                 </div>
 
-                <div class="flex shrink-0 items-center gap-1.5">
-                  <Show when={selectedEntry()?.tracked ?? true}>
+                <Show
+                  when={editing()}
+                  fallback={
+                    <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Show when={fileData() && !fileData()!.isBinary}>
+                        <button
+                          type="button"
+                          class="glass-btn glass-btn-primary !py-1 !px-2.5 text-[11.5px]"
+                          disabled={!canEditCurrentFile()}
+                          title={
+                            fileData()?.truncated
+                              ? t("filesEditTruncatedDisabled")
+                              : `${t("filesEdit")} (${MOD_KEY_LABEL}E)`
+                          }
+                          onClick={enterEditMode}
+                          ref={attachSheen}
+                        >
+                          <Pencil size={12} />
+                          <span>{t("filesEdit")}</span>
+                        </button>
+                      </Show>
+                      <Show when={currentFileGitStatus() && currentFileGitStatus() !== "conflicted"}>
+                        <button
+                          type="button"
+                          class="glass-btn !py-1 !px-2 text-[11.5px]"
+                          style={{ color: "var(--accent)" }}
+                          title={t("filesGoToChangesHint")}
+                          onClick={() => openFileInChanges(curPath())}
+                        >
+                          <FileDiff size={12.5} />
+                          <span>{t("filesGoToChanges")}</span>
+                        </button>
+                      </Show>
+                      <Show when={currentFileGitStatus() === "conflicted"}>
+                        <button
+                          type="button"
+                          class="glass-btn glass-btn-danger !py-1 !px-2 text-[11.5px]"
+                          onClick={() => {
+                            setActiveConflictFile(curPath());
+                            setActiveView("conflict");
+                          }}
+                        >
+                          <AlertTriangle size={12.5} />
+                          <span>{t("resolveConflicts")}</span>
+                        </button>
+                      </Show>
+                      <Show when={selectedEntry()?.tracked ?? true}>
+                        <button
+                          type="button"
+                          class="glass-btn !py-1 !px-2 text-[11.5px]"
+                          onClick={() => setFileHistoryTarget({ filePath: curPath() })}
+                        >
+                          <History size={12.5} />
+                          <span>{t("fileHistory")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="glass-btn !py-1 !px-2 text-[11.5px]"
+                          onClick={() => setBlameTarget({ filePath: curPath(), rev: null })}
+                        >
+                          <FileSearch size={12.5} />
+                          <span>{t("blame")}</span>
+                        </button>
+                      </Show>
+                      <Show when={fileData() && !fileData()!.isBinary && fileData()!.content}>
+                        <button
+                          type="button"
+                          class="glass-btn !p-1.5"
+                          title={t("filesCopyContent")}
+                          onClick={() => {
+                            const text = fileData()?.content ?? "";
+                            void navigator.clipboard.writeText(text);
+                            notify("info", t("filesContentCopied"));
+                          }}
+                        >
+                          <Copy size={12.5} />
+                        </button>
+                      </Show>
+                      <button
+                        type="button"
+                        class="glass-btn !p-1.5"
+                        title={t("revealInFinder")}
+                        onClick={() => {
+                          const p = activeRepoPath();
+                          if (p) void ipc.revealInFileManager(p, curPath()).catch(handleError);
+                        }}
+                      >
+                        <FolderOpen size={12.5} />
+                      </button>
+                    </div>
+                  }
+                >
+                  <div class="flex shrink-0 flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      class="glass-btn !p-1.5"
+                      title={`${t("filesFindReplace")} (${MOD_KEY_LABEL}F)`}
+                      onClick={() => editorHandle?.openSearch()}
+                    >
+                      <Search size={12.5} />
+                    </button>
+                    <button
+                      type="button"
+                      class={`glass-btn !p-1.5 ${wordWrap() ? "!border-[var(--accent)]" : ""}`}
+                      style={
+                        wordWrap()
+                          ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                          : undefined
+                      }
+                      title={t("filesWordWrap")}
+                      onClick={() => setWordWrap((v) => !v)}
+                    >
+                      <WrapText size={12.5} />
+                    </button>
+                    <button
+                      type="button"
+                      class="glass-btn !p-1.5"
+                      disabled={!historyInfo().canUndo}
+                      title={`${t("filesUndo")} (${MOD_KEY_LABEL}Z)`}
+                      onClick={() => editorHandle?.undo()}
+                    >
+                      <Undo2 size={12.5} />
+                    </button>
+                    <button
+                      type="button"
+                      class="glass-btn !p-1.5"
+                      disabled={!historyInfo().canRedo}
+                      title={`${t("filesRedo")} (${MOD_KEY_LABEL}⇧Z)`}
+                      onClick={() => editorHandle?.redo()}
+                    >
+                      <Redo2 size={12.5} />
+                    </button>
+                    <Show when={isDirty()}>
+                      <button
+                        type="button"
+                        class="glass-btn !p-1.5"
+                        title={t("filesRevertUnsaved")}
+                        onClick={revertUnsavedChanges}
+                      >
+                        <RotateCcw size={12.5} />
+                      </button>
+                    </Show>
                     <button
                       type="button"
                       class="glass-btn glass-btn-primary !py-1 !px-2.5 text-[11.5px]"
-                      onClick={() => setFileHistoryTarget({ filePath: curPath() })}
+                      disabled={saving() || (!isDirty() && !externalDiskChange())}
+                      title={`${t("filesSave")} (${MOD_KEY_LABEL}S)`}
+                      onClick={() => void saveFile()}
+                      ref={attachSheen}
                     >
-                      <History size={12.5} />
-                      <span>{t("fileHistory")}</span>
+                      <Show
+                        when={!saving()}
+                        fallback={<Loader2 size={12} class="animate-spin" />}
+                      >
+                        <Save size={12} />
+                      </Show>
+                      <span>{saving() ? t("filesSaving") : t("filesSave")}</span>
                     </button>
                     <button
                       type="button"
                       class="glass-btn !py-1 !px-2 text-[11.5px]"
-                      onClick={() => setBlameTarget({ filePath: curPath(), rev: null })}
+                      title={`${t("filesExitEdit")} (${MOD_KEY_LABEL}E)`}
+                      onClick={() => void exitEditMode()}
                     >
-                      <FileSearch size={12.5} />
-                      <span>{t("blame")}</span>
+                      <Eye size={12.5} />
+                      <span>{t("filesExitEdit")}</span>
                     </button>
-                  </Show>
-                  <Show when={fileData() && !fileData()!.isBinary && fileData()!.content}>
-                    <button
-                      type="button"
-                      class="glass-btn !p-1.5"
-                      title={t("filesCopyContent")}
-                      onClick={() => {
-                        const text = fileData()?.content ?? "";
-                        void navigator.clipboard.writeText(text);
-                        notify("info", t("filesContentCopied"));
-                      }}
-                    >
-                      <Copy size={12.5} />
-                    </button>
-                  </Show>
-                  <button
-                    type="button"
-                    class="glass-btn !p-1.5"
-                    title={t("revealInFinder")}
-                    onClick={() => {
-                      const p = activeRepoPath();
-                      if (p) void ipc.revealInFileManager(p, curPath()).catch(handleError);
-                    }}
-                  >
-                    <FolderOpen size={12.5} />
-                  </button>
-                </div>
+                  </div>
+                </Show>
               </div>
 
               <Show when={fileData()?.truncated}>
@@ -791,6 +1197,52 @@ export function FilesView() {
                   }}
                 >
                   {t("filesTruncatedNotice")}
+                </div>
+              </Show>
+
+              <Show when={editing() && externalDiskChange()}>
+                <div
+                  class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11.5px]"
+                  style={{
+                    "border-color": "var(--divider)",
+                    background: "var(--warning-soft, rgba(245, 158, 11, 0.14))",
+                    color: "var(--warning)",
+                  }}
+                >
+                  <div class="flex items-center gap-1.5">
+                    <AlertTriangle size={13} class="shrink-0" />
+                    <span>{t("filesExternalChangedNotice")}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      class="glass-btn !py-0.5 !px-2 text-[11px]"
+                      onClick={reloadExternalDiskChange}
+                    >
+                      {t("filesReloadFromDisk")}
+                    </button>
+                    <button
+                      type="button"
+                      class="glass-btn !py-0.5 !px-2 text-[11px]"
+                      onClick={() => setExternalDiskChange(null)}
+                    >
+                      {t("filesDismiss")}
+                    </button>
+                  </div>
+                </div>
+              </Show>
+
+              <Show when={editing() && externalDeleted()}>
+                <div
+                  class="flex shrink-0 items-center gap-1.5 border-b px-3 py-1.5 text-[11.5px]"
+                  style={{
+                    "border-color": "var(--divider)",
+                    background: "var(--danger-soft)",
+                    color: "var(--danger)",
+                  }}
+                >
+                  <AlertTriangle size={13} class="shrink-0" />
+                  <span>{t("filesExternalDeletedNotice")}</span>
                 </div>
               </Show>
 
@@ -842,33 +1294,105 @@ export function FilesView() {
                           </div>
                         }
                       >
-                        <div
-                          class="glass-content h-full overflow-auto rounded-xl font-mono select-text"
-                          style={{ "font-size": `${prefs().fontSize}px` }}
+                        <Show
+                          when={editing()}
+                          fallback={
+                            <div
+                              class="glass-content h-full overflow-auto rounded-xl font-mono select-text"
+                              style={{ "font-size": `${prefs().fontSize}px` }}
+                            >
+                              <table class="w-full border-collapse">
+                                <tbody>
+                                  <For each={contentLines()}>
+                                    {(line, idx) => (
+                                      <tr class="hover:bg-black/5 dark:hover:bg-white/5">
+                                        <td
+                                          class="w-12 border-r px-2 text-right opacity-45 select-none align-top"
+                                          style={{ "border-color": "var(--divider)" }}
+                                        >
+                                          {idx() + 1}
+                                        </td>
+                                        <td class="whitespace-pre pl-3 pr-4 text-[var(--text-primary)]">
+                                          <HighlightedLine
+                                            tokens={highlightedLines()[idx()]}
+                                            fallback={line}
+                                          />
+                                        </td>
+                                      </tr>
+                                    )}
+                                  </For>
+                                </tbody>
+                              </table>
+                            </div>
+                          }
                         >
-                          <table class="w-full border-collapse">
-                            <tbody>
-                              <For each={contentLines()}>
-                                {(line, idx) => (
-                                  <tr class="hover:bg-black/5 dark:hover:bg-white/5">
-                                    <td
-                                      class="w-12 border-r px-2 text-right opacity-45 select-none align-top"
-                                      style={{ "border-color": "var(--divider)" }}
-                                    >
-                                      {idx() + 1}
-                                    </td>
-                                    <td class="whitespace-pre pl-3 pr-4 text-[var(--text-primary)]">
-                                      <HighlightedLine
-                                        tokens={highlightedLines()[idx()]}
-                                        fallback={line}
-                                      />
-                                    </td>
-                                  </tr>
-                                )}
-                              </For>
-                            </tbody>
-                          </table>
-                        </div>
+                          <div class="glass-content flex h-full flex-col overflow-hidden rounded-xl">
+                            <div class="min-h-0 flex-1 overflow-hidden">
+                              <FileCodeEditor
+                                ref={(handle) => {
+                                  editorHandle = handle;
+                                }}
+                                filePath={curPath()}
+                                initialContent={baselineContent()}
+                                fontSize={prefs().fontSize}
+                                wordWrap={wordWrap()}
+                                onChange={(val) => setDraftContent(val)}
+                                onSave={() => void saveFile()}
+                                onCursorChange={(info) => setCursorInfo(info)}
+                                onHistoryChange={(info) => setHistoryInfo(info)}
+                              />
+                            </div>
+                            <div
+                              class="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-1 text-[11px] font-mono text-[var(--text-muted)]"
+                              style={{
+                                "border-color": "var(--divider)",
+                                background: "var(--glass-bg-subtle)",
+                              }}
+                            >
+                              <div class="flex items-center gap-2.5">
+                                <span>
+                                  {t("filesCursorPos")
+                                    .replace("{line}", String(cursorInfo().line))
+                                    .replace("{col}", String(cursorInfo().col))}
+                                </span>
+                                <span class="opacity-40">·</span>
+                                <span>
+                                  {t("filesLines").replace("{count}", String(cursorInfo().lineCount))}
+                                </span>
+                                <span class="opacity-40">·</span>
+                                <span>{lineEnding() === "\r\n" ? "CRLF" : "LF"}</span>
+                                <span class="opacity-40">·</span>
+                                <span>UTF-8</span>
+                              </div>
+                              <div class="flex items-center gap-2 font-sans">
+                                <Show
+                                  when={
+                                    !isDirty() &&
+                                    currentFileGitStatus() &&
+                                    currentFileGitStatus() !== "conflicted"
+                                  }
+                                  fallback={
+                                    <Show when={isDirty()}>
+                                      <span class="text-[var(--warning)]">
+                                        {t("filesSaveShortcutHint").replace("{mod}", MOD_KEY_LABEL)}
+                                      </span>
+                                    </Show>
+                                  }
+                                >
+                                  <button
+                                    type="button"
+                                    class="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                                    title={t("filesGoToChangesHint")}
+                                    onClick={() => openFileInChanges(curPath())}
+                                  >
+                                    <span>{t("filesGoToChanges")}</span>
+                                    <ArrowRight size={11.5} />
+                                  </button>
+                                </Show>
+                              </div>
+                            </div>
+                          </div>
+                        </Show>
                       </Show>
                     )}
                   </Show>

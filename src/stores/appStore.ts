@@ -154,6 +154,12 @@ export interface CompareRequest {
 }
 export const [compareRequest, setCompareRequest] = createSignal<CompareRequest | null>(null);
 export const [activeConflictFile, setActiveConflictFile] = createSignal<string | null>(null);
+export const [pendingChangesFile, setPendingChangesFile] = createSignal<string | null>(null);
+
+export function openFileInChanges(filePath: string) {
+  setPendingChangesFile(filePath);
+  setActiveView("changes");
+}
 export const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
 export const [conflictMaximized, setConflictMaximized] = createSignal(false);
 export const [diffMaximized, setDiffMaximized] = createSignal(false);
@@ -577,6 +583,7 @@ function resetRepoScopedState() {
   setHistoryHasMore(false);
   setReflogEntries([]);
   setActiveConflictFile(null);
+  setPendingChangesFile(null);
   setRebaseModalOnto(null);
   setBlameTarget(null);
   setFileHistoryTarget(null);

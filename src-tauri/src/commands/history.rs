@@ -3,8 +3,9 @@ use crate::git::gix_reader::{
     compare_commits as compare_commits_impl, get_commit_detail,
     get_compare_file_diff as get_compare_file_diff_impl, get_file_blame,
     get_file_history as get_file_history_impl, list_repo_files as list_repo_files_impl,
-    load_history_page, read_working_file as read_working_file_impl, BlameLine, CommitComparison,
-    CommitDetail, FileHistoryPage, HistoryPage, HistoryQuery, RepoFileEntry, WorkingFileContent,
+    load_history_page, read_working_file as read_working_file_impl,
+    write_working_file as write_working_file_impl, BlameLine, CommitComparison, CommitDetail,
+    FileHistoryPage, HistoryPage, HistoryQuery, RepoFileEntry, WorkingFileContent,
 };
 use crate::git::ops_worktree::list_worktrees;
 use crate::git::parse::ParsedDiff;
@@ -151,4 +152,16 @@ pub async fn read_working_file(
     file_path: String,
 ) -> AppResult<WorkingFileContent> {
     read_working_file_impl(Path::new(&repo_path), &file_path)
+}
+
+#[tauri::command]
+pub async fn write_working_file(
+    state: State<'_, AppState>,
+    repo_path: String,
+    file_path: String,
+    content: String,
+) -> AppResult<WorkingFileContent> {
+    let lock = state.locks.worktree_lock(Path::new(&repo_path));
+    let _guard = lock.lock().await;
+    write_working_file_impl(Path::new(&repo_path), &file_path, &content)
 }

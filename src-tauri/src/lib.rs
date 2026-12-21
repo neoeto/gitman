@@ -85,6 +85,7 @@ pub fn run() {
             commands::history::read_file_content,
             commands::history::list_repo_files,
             commands::history::read_working_file,
+            commands::history::write_working_file,
             // Refs, remotes, stash
             commands::refs::list_refs,
             commands::refs::list_remotes,

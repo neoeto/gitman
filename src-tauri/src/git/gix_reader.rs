@@ -917,6 +917,35 @@ pub struct WorkingFileContent {
 }
 
 const MAX_WORKING_FILE_PREVIEW_BYTES: usize = 1024 * 1024; // 1 MiB
+const MAX_WORKING_FILE_WRITE_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
+
+fn validate_working_file_path<'a>(file_path: &'a str, forbid_git_dir: bool) -> AppResult<&'a str> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\0')
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+    {
+        return Err(AppError::InvalidInput("File path cannot be empty".into()));
+    }
+    let rel = Path::new(trimmed);
+    for comp in rel.components() {
+        match comp {
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid relative file path: {trimmed}"
+                )));
+            }
+            Component::Normal(part) if forbid_git_dir && part.eq_ignore_ascii_case(".git") => {
+                return Err(AppError::InvalidInput(format!(
+                    "Refusing to modify internal Git metadata: {trimmed}"
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(trimmed)
+}
 
 pub async fn list_repo_files(
     runner: &GitRunner,
@@ -970,21 +999,8 @@ pub async fn list_repo_files(
 }
 
 pub fn read_working_file(repo_path: &Path, file_path: &str) -> AppResult<WorkingFileContent> {
-    let trimmed = file_path.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::InvalidInput("File path cannot be empty".into()));
-    }
+    let trimmed = validate_working_file_path(file_path, false)?;
     let rel = Path::new(trimmed);
-    for comp in rel.components() {
-        match comp {
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(AppError::InvalidInput(format!(
-                    "Invalid relative file path: {trimmed}"
-                )));
-            }
-            _ => {}
-        }
-    }
 
     let full = repo_path.join(rel);
     let meta = std::fs::metadata(&full)
@@ -1039,5 +1055,55 @@ pub fn read_working_file(repo_path: &Path, file_path: &str) -> AppResult<Working
         line_count,
         is_binary: false,
         truncated,
+    })
+}
+
+pub fn write_working_file(
+    repo_path: &Path,
+    file_path: &str,
+    content: &str,
+) -> AppResult<WorkingFileContent> {
+    let trimmed = validate_working_file_path(file_path, true)?;
+    if content.len() > MAX_WORKING_FILE_WRITE_BYTES {
+        return Err(AppError::InvalidInput(
+            "File content exceeds the 16 MB inline save limit".into(),
+        ));
+    }
+
+    let full = repo_path.join(trimmed);
+    let meta = std::fs::metadata(&full)
+        .map_err(|e| AppError::Repo(format!("Cannot access file '{trimmed}': {e}")))?;
+    if meta.is_dir() {
+        return Err(AppError::InvalidInput(format!(
+            "Path '{trimmed}' is a directory"
+        )));
+    }
+
+    let canon_repo = std::fs::canonicalize(repo_path)
+        .map_err(|e| AppError::Repo(format!("Cannot resolve repository path: {e}")))?;
+    let canon_file = std::fs::canonicalize(&full)
+        .map_err(|e| AppError::Repo(format!("Cannot resolve file path '{trimmed}': {e}")))?;
+    if !canon_file.starts_with(&canon_repo) {
+        return Err(AppError::InvalidInput(format!(
+            "Refusing to write outside repository: {trimmed}"
+        )));
+    }
+
+    std::fs::write(&full, content.as_bytes())
+        .map_err(|e| AppError::Repo(format!("Cannot write file '{trimmed}': {e}")))?;
+
+    let line_count = if content.is_empty() {
+        0
+    } else {
+        content.lines().count()
+    };
+
+    Ok(WorkingFileContent {
+        path: trimmed.to_string(),
+        content: content.to_string(),
+        size: content.len() as u64,
+        line_count,
+        is_binary: false,
+        truncated: false,
     })
 }

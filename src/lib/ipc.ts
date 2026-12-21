@@ -266,6 +266,8 @@ export const ipc = {
     invoke<RepoFileEntry[]>("list_repo_files", { repoPath }),
   readWorkingFile: (repoPath: string, filePath: string) =>
     invoke<WorkingFileContent>("read_working_file", { repoPath, filePath }),
+  writeWorkingFile: (repoPath: string, filePath: string, content: string) =>
+    invoke<WorkingFileContent>("write_working_file", { repoPath, filePath, content }),
 
   // Refs, remotes, stash
   listRefs: (repoPath: string) => invoke<RefItem[]>("list_refs", { repoPath }),

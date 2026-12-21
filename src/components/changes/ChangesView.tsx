@@ -33,11 +33,13 @@ import {
 import type { ParsedDiff, RecentCommitMessage, StatusEntry } from "@/lib/types";
 import {
   activeRepoPath,
+  activeView,
   attachSheen,
   diffMaximized,
   handleError,
   loadHistory,
   notify,
+  pendingChangesFile,
   prefs,
   refreshAllActiveRepo,
   repoStatus,
@@ -46,6 +48,7 @@ import {
   setBlameTarget,
   setDiffMaximized,
   setFileHistoryTarget,
+  setPendingChangesFile,
   t,
 } from "@/stores/appStore";
 import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
@@ -264,6 +267,35 @@ export function ChangesView() {
     const _ws = prefs().ignoreWhitespace;
     if (sel) {
       void loadDiff(sel.entry, sel.staged);
+    }
+  });
+
+  // Auto-select a target file when navigated from FilesView after saving edits
+  createEffect(() => {
+    const targetPath = pendingChangesFile();
+    if (!targetPath || activeView() !== "changes") return;
+    const st = repoStatus();
+    if (!st) return;
+
+    const unstagedMatch =
+      st.unstaged.find((e) => e.path === targetPath) ??
+      st.untracked.find((e) => e.path === targetPath);
+    if (unstagedMatch) {
+      setSelected({ entry: unstagedMatch, staged: false });
+      setPendingChangesFile(null);
+      return;
+    }
+    const stagedMatch = st.staged.find((e) => e.path === targetPath);
+    if (stagedMatch) {
+      setSelected({ entry: stagedMatch, staged: true });
+      setPendingChangesFile(null);
+      return;
+    }
+    const conflictMatch = st.conflicted.find((e) => e.path === targetPath);
+    if (conflictMatch) {
+      setActiveConflictFile(conflictMatch.path);
+      setActiveView("conflict");
+      setPendingChangesFile(null);
     }
   });
 
