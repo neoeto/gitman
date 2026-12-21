@@ -46,20 +46,34 @@
   }
 }
 
-/* Slim Liquid Glass scrollbars across all panels, lists & editors */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+/* Slim 4px Liquid Glass scrollbars with transparent track across all panels, lists & editors */
+/* Only apply standard scrollbar-width/color on Gecko/Firefox; setting them on WebKit (WKWebView)
+   or Chromium 121+ (WebView2) disables ::-webkit-scrollbar and falls back to native scrollbars. */
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
+  }
 }
 
 ::-webkit-scrollbar {
-  width: var(--scrollbar-size, 6px);
-  height: var(--scrollbar-size, 6px);
+  width: var(--scrollbar-size, 4px);
+  height: var(--scrollbar-size, 4px);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-track {
   background: var(--scrollbar-track, transparent);
-  margin: 2px;
+  border: none;
+  margin: 4px 0;
+}
+
+::-webkit-scrollbar-track:horizontal {
+  margin: 0 4px;
+}
+
+::-webkit-scrollbar-track-piece {
+  background: transparent;
 }
 
 ::-webkit-scrollbar-corner {
@@ -75,32 +89,40 @@
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
   border-radius: 999px;
-  border: 1px solid transparent;
-  background-clip: padding-box;
+  border: none;
   box-shadow: var(--scrollbar-thumb-shadow);
-  min-height: 24px;
-  min-width: 24px;
+  min-height: 28px;
+  min-width: 28px;
 }
 
 ::-webkit-scrollbar-thumb:horizontal {
   background: var(--scrollbar-thumb-h, var(--scrollbar-thumb));
-  background-clip: padding-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
+*:hover::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-contain, var(--scrollbar-thumb));
+}
+
+*:hover::-webkit-scrollbar-thumb:horizontal {
+  background: var(--scrollbar-thumb-contain-h, var(--scrollbar-thumb-contain, var(--scrollbar-thumb)));
+}
+
+::-webkit-scrollbar-thumb:hover,
+*:hover::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
-  background-clip: padding-box;
   box-shadow: var(--scrollbar-thumb-shadow-hover);
 }
 
-::-webkit-scrollbar-thumb:horizontal:hover {
+::-webkit-scrollbar-thumb:horizontal:hover,
+*:hover::-webkit-scrollbar-thumb:horizontal:hover {
   background: var(--scrollbar-thumb-hover-h, var(--scrollbar-thumb-hover));
-  background-clip: padding-box;
+  box-shadow: var(--scrollbar-thumb-shadow-hover);
 }
 
-::-webkit-scrollbar-thumb:active {
+::-webkit-scrollbar-thumb:active,
+*:hover::-webkit-scrollbar-thumb:active {
   background: var(--scrollbar-thumb-active, var(--scrollbar-thumb-hover));
-  background-clip: padding-box;
+  box-shadow: var(--scrollbar-thumb-shadow-hover);
 }
 
 .no-scrollbar {
