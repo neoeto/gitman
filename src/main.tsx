@@ -1,7 +1,8 @@
 import { render } from "solid-js/web";
 import "./styles/app.css";
 import App from "./App";
-import { installGlobalInputGuard } from "./lib/inputGuards";
+import { installGlobalContextMenuGuard, installGlobalInputGuard } from "./lib/inputGuards";
 
 installGlobalInputGuard();
+installGlobalContextMenuGuard();
 render(() => <App />, document.getElementById("root") as HTMLElement);

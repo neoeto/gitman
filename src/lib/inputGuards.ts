@@ -86,3 +86,19 @@ export function installGlobalInputGuard() {
     true
   );
 }
+
+/**
+ * Globally disables the native webview/browser context menu (Reload, Back, Inspect, etc.)
+ * while still allowing custom `onContextMenu` handlers to receive the event and open app menus.
+ */
+export function installGlobalContextMenuGuard() {
+  if (typeof window === "undefined") return;
+
+  window.addEventListener(
+    "contextmenu",
+    (e) => {
+      e.preventDefault();
+    },
+    true
+  );
+}
