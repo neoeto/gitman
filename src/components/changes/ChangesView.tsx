@@ -34,6 +34,7 @@ import type { ParsedDiff, RecentCommitMessage, StatusEntry } from "@/lib/types";
 import {
   activeRepoPath,
   attachSheen,
+  diffMaximized,
   handleError,
   loadHistory,
   notify,
@@ -43,6 +44,7 @@ import {
   setActiveConflictFile,
   setActiveView,
   setBlameTarget,
+  setDiffMaximized,
   setFileHistoryTarget,
   t,
 } from "@/stores/appStore";
@@ -1359,6 +1361,8 @@ export function ChangesView() {
           }
           interactive={!!selected() && !selected()?.entry.untracked}
           staged={selected()?.staged}
+          maximized={diffMaximized()}
+          onToggleMaximize={() => setDiffMaximized((v) => !v)}
           onHunkAction={(h, l, act) => void handleHunkAction(h, l, act)}
         />
       </div>

@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Archive, Check, GitBranch, Play, Trash2, X } from "lucide-solid";
+import { Archive, Check, GitBranch, Maximize2, Minimize2, Play, Trash2, X } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
 import { formatRelativeTime } from "@/lib/langLoader";
 import type { ParsedDiff, StashFileChange } from "@/lib/types";
@@ -23,6 +23,7 @@ export function StashPreviewModal() {
   const [selectedFile, setSelectedFile] = createSignal<StashFileChange | null>(null);
   const [fileDiff, setFileDiff] = createSignal<ParsedDiff | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const [maximized, setMaximized] = createSignal(false);
 
   let loadSeq = 0;
   let diffSeq = 0;
@@ -70,6 +71,7 @@ export function StashPreviewModal() {
       setFiles([]);
       setSelectedFile(null);
       setFileDiff(null);
+      setMaximized(false);
       return;
     }
 
@@ -78,6 +80,7 @@ export function StashPreviewModal() {
     setFiles([]);
     setSelectedFile(null);
     setFileDiff(null);
+    setMaximized(false);
 
     void (async () => {
       try {
@@ -101,7 +104,11 @@ export function StashPreviewModal() {
       if (e.key === "Escape" && !busy()) {
         e.preventDefault();
         e.stopPropagation();
-        setStashPreviewTarget(null);
+        if (maximized()) {
+          setMaximized(false);
+        } else {
+          setStashPreviewTarget(null);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -194,12 +201,20 @@ export function StashPreviewModal() {
       {(st) => (
         <Portal>
           <div
-            class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/32 p-4"
+            class={`modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/32 ${
+              maximized() ? "p-1.5" : "p-4"
+            }`}
             onClick={(e) => {
               if (e.target === e.currentTarget && !busy()) setStashPreviewTarget(null);
             }}
           >
-            <div class="modal-card glass-float glass-refract-rim flex h-[80vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl">
+            <div
+              class={`modal-card glass-float glass-refract-rim flex w-full flex-col overflow-hidden ${
+                maximized()
+                  ? "h-full max-w-none rounded-xl"
+                  : "h-[80vh] max-w-5xl rounded-2xl"
+              }`}
+            >
               {/* Header */}
               <div
                 class="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4"
@@ -257,6 +272,14 @@ export function StashPreviewModal() {
                   >
                     <Trash2 size={11} />
                     <span>Drop</span>
+                  </button>
+                  <button
+                    type="button"
+                    class={`glass-btn !p-1 ${maximized() ? "!border-[var(--accent)]" : ""}`}
+                    title={maximized() ? t("restoreDiffView") : t("maximizeDiffView")}
+                    onClick={() => setMaximized((v) => !v)}
+                  >
+                    {maximized() ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
                   </button>
                   <button
                     type="button"
@@ -340,6 +363,8 @@ export function StashPreviewModal() {
                           }
                         : null
                     }
+                    maximized={maximized()}
+                    onToggleMaximize={() => setMaximized((v) => !v)}
                     hideFileHistory
                   />
                 </div>

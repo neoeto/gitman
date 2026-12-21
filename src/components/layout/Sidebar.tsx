@@ -40,10 +40,12 @@ import {
   handleError,
   notify,
   openCommitCompare,
+  openCompareWithRemote,
   openPathAsTab,
   refreshAllActiveRepo,
   refs,
   remotes,
+  resolveRemoteRefForLocal,
   runRemoteWithAuth,
   runWithProgress,
   setActiveView,
@@ -528,7 +530,7 @@ export function Sidebar() {
           kind: "item",
           label: t("compareWithHead"),
           icon: <GitCompareArrows size={13} class="opacity-75" />,
-          onSelect: () => openCommitCompare("HEAD", r.name),
+          onSelect: () => openCommitCompare(r.name, "HEAD", "three-dot"),
         },
         {
           kind: "item",
@@ -616,7 +618,7 @@ export function Sidebar() {
           kind: "item",
           label: t("compareWithHead"),
           icon: <GitCompareArrows size={13} class="opacity-75" />,
-          onSelect: () => openCommitCompare("HEAD", r.name),
+          onSelect: () => openCommitCompare(r.name, "HEAD", "three-dot"),
         },
         { kind: "separator" },
         {
@@ -697,6 +699,16 @@ export function Sidebar() {
       icon: <Plus size={13} class="opacity-75" />,
       onSelect: () => void handleCreateBranchFromRef(r.name),
     });
+
+    const matchedRemote = resolveRemoteRefForLocal(r.name, r.upstream);
+    if (matchedRemote) {
+      items.push({
+        kind: "item",
+        label: `${t("compareWithRemote")} (${matchedRemote})`,
+        icon: <GitCompareArrows size={13} style={{ color: "var(--accent)" }} />,
+        onSelect: () => openCompareWithRemote(r.name, r.upstream),
+      });
+    }
 
     if (!r.isHead) {
       items.push({
@@ -978,10 +990,33 @@ export function Sidebar() {
                         </span>
                       </Show>
                       <Show when={r.ahead > 0 || r.behind > 0}>
-                        <span class="text-[10px] opacity-70 font-mono">
+                        <button
+                          type="button"
+                          class="rounded px-1 text-[10px] opacity-80 font-mono cursor-pointer hover:bg-black/10 dark:hover:bg-white/10 hover:opacity-100"
+                          title={t("compareRemoteClickHint")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openCompareWithRemote(r.name, r.upstream);
+                          }}
+                        >
                           {r.ahead > 0 ? `↑${r.ahead}` : ""}
                           {r.behind > 0 ? `↓${r.behind}` : ""}
-                        </span>
+                        </button>
+                      </Show>
+                      <Show when={r.isHead && resolveRemoteRefForLocal(r.name, r.upstream)}>
+                        {(remoteName) => (
+                          <button
+                            type="button"
+                            class="hidden group-hover:inline rounded p-0.5 text-[var(--accent)] hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                            title={`${t("compareWithRemote")} (${remoteName()})`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCompareWithRemote(r.name, r.upstream);
+                            }}
+                          >
+                            <GitCompareArrows size={11} />
+                          </button>
+                        )}
                       </Show>
                       <Show when={!r.isHead}>
                         <div class="hidden group-hover:flex items-center gap-0.5">
@@ -1071,7 +1106,7 @@ export function Sidebar() {
                         title={t("compareWithHead")}
                         onClick={(e) => {
                           e.stopPropagation();
-                          openCommitCompare("HEAD", r.name);
+                          openCommitCompare(r.name, "HEAD", "three-dot");
                         }}
                       >
                         <GitCompareArrows size={11} />

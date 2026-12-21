@@ -334,6 +334,8 @@ export interface CommitComparison {
   mode: CompareMode;
   behindCount: number;
   aheadCount: number;
+  behindCommits: CommitSummary[];
+  aheadCommits: CommitSummary[];
   totalAdditions: number;
   totalDeletions: number;
   files: CompareFileChange[];

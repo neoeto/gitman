@@ -8,6 +8,8 @@ import {
   FileSearch,
   GitCompareArrows,
   History,
+  Maximize2,
+  Minimize2,
   X,
 } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
@@ -43,6 +45,7 @@ export function FileHistoryModal() {
   const [diff, setDiff] = createSignal<ParsedDiff | null>(null);
   const [fileContent, setFileContent] = createSignal<string>("");
   const [loadingPreview, setLoadingPreview] = createSignal(false);
+  const [maximized, setMaximized] = createSignal(false);
   const [syntaxLang, setSyntaxLang] = createSignal<Language | null>(null);
 
   let listSeq = 0;
@@ -171,6 +174,7 @@ export function FileHistoryModal() {
       setComparePair(null);
       setDiff(null);
       setFileContent("");
+      setMaximized(false);
       return;
     }
 
@@ -182,6 +186,7 @@ export function FileHistoryModal() {
     setDiff(null);
     setFileContent("");
     setViewMode("diff");
+    setMaximized(false);
 
     void (async () => {
       try {
@@ -210,7 +215,11 @@ export function FileHistoryModal() {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setFileHistoryTarget(null);
+        if (maximized()) {
+          setMaximized(false);
+        } else {
+          setFileHistoryTarget(null);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -285,12 +294,20 @@ export function FileHistoryModal() {
       {(tgt) => (
         <Portal>
           <div
-            class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/32 p-4"
+            class={`modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/32 ${
+              maximized() ? "p-1.5" : "p-4"
+            }`}
             onClick={(e) => {
               if (e.target === e.currentTarget) setFileHistoryTarget(null);
             }}
           >
-            <div class="modal-card glass-float glass-refract-rim flex h-[84vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl">
+            <div
+              class={`modal-card glass-float glass-refract-rim flex w-full flex-col overflow-hidden ${
+                maximized()
+                  ? "h-full max-w-none rounded-xl"
+                  : "h-[84vh] max-w-6xl rounded-2xl"
+              }`}
+            >
               {/* Top Header */}
               <div
                 class="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-4"
@@ -365,6 +382,15 @@ export function FileHistoryModal() {
                       </button>
                     )}
                   </Show>
+
+                  <button
+                    type="button"
+                    class={`glass-btn !p-1 ${maximized() ? "!border-[var(--accent)]" : ""}`}
+                    title={maximized() ? t("restoreDiffView") : t("maximizeDiffView")}
+                    onClick={() => setMaximized((v) => !v)}
+                  >
+                    {maximized() ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                  </button>
 
                   <button
                     type="button"
@@ -602,6 +628,8 @@ export function FileHistoryModal() {
                             : null
                         }
                         blameRev={comparePair()?.target.oid ?? selected()?.oid ?? null}
+                        maximized={maximized()}
+                        onToggleMaximize={() => setMaximized((v) => !v)}
                         hideFileHistory
                       />
                     </Show>

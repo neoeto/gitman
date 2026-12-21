@@ -22,6 +22,7 @@ import {
   attachSheen,
   conflictMaximized,
   customBgImage,
+  diffMaximized,
   gitEnv,
   gitEnvChecked,
   initApp,
@@ -32,6 +33,7 @@ import {
   setActiveView,
   setCloneModalOpen,
   setConflictMaximized,
+  setDiffMaximized,
   sidebarCollapsed,
   t,
   workspaceReady,
@@ -99,9 +101,12 @@ export default function App() {
 
   const isConflictFullScreen = () =>
     activeView() === "conflict" && conflictMaximized();
+  const isFullScreenWorkbench = () =>
+    isConflictFullScreen() ||
+    ((activeView() === "changes" || activeView() === "history") && diffMaximized());
 
   const sidebarPhase = createSlideState(
-    () => !(sidebarCollapsed() || isConflictFullScreen()),
+    () => !(sidebarCollapsed() || isFullScreenWorkbench()),
     175
   );
 
@@ -125,6 +130,9 @@ export default function App() {
     const v = activeView();
     if (v !== "conflict" && !mountedViews()[v]) {
       setMountedViews((prev) => ({ ...prev, [v]: true }));
+    }
+    if (v !== "changes" && v !== "history" && diffMaximized()) {
+      setDiffMaximized(false);
     }
   });
 
@@ -324,7 +332,7 @@ export default function App() {
             }
           >
             {/* Segmented glass view switcher + inline operation actions */}
-            <Show when={!isConflictFullScreen()}>
+            <Show when={!isFullScreenWorkbench()}>
               <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 px-2 pt-2">
                 <div class="glass-panel inline-flex items-center gap-0.5 rounded-full p-1">
                   <NavTab view="changes" label={t("changes")} icon={<FileDiff size={13} />} badge={pendingCount()} />
@@ -346,7 +354,7 @@ export default function App() {
               </div>
             </Show>
 
-            <div class={`main-stage-wrap min-h-0 flex-1 overflow-hidden ${isConflictFullScreen() ? "p-1.5" : "p-2"}`}>
+            <div class={`main-stage-wrap min-h-0 flex-1 overflow-hidden ${isFullScreenWorkbench() ? "p-1.5" : "p-2"}`}>
               <Show when={mountedViews().changes}>
                 <div
                   class={activeView() === "changes" ? "view-enter h-full" : "hidden h-full"}

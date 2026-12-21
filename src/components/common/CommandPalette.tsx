@@ -7,6 +7,7 @@ import {
   groups,
   notify,
   openCommitCompare,
+  openCompareWithRemote,
   openPathAsTab,
   openScanModal,
   paletteOpen,
@@ -109,6 +110,12 @@ export function CommandPalette() {
               group: "Sync",
               shortcut: SYNC_SHORTCUTS.refresh,
               run: () => void refreshAllActiveRepo(),
+            },
+            {
+              id: "a-compare-remote",
+              label: `History: ${t("compareWithRemote")}`,
+              group: "Sync",
+              run: () => openCompareWithRemote(),
             },
             {
               id: "a-compare-commits",

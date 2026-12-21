@@ -452,9 +452,33 @@ pub struct CommitComparison {
     pub mode: String, // "two-dot" | "three-dot"
     pub behind_count: usize,
     pub ahead_count: usize,
+    pub behind_commits: Vec<CommitSummary>,
+    pub ahead_commits: Vec<CommitSummary>,
     pub total_additions: usize,
     pub total_deletions: usize,
     pub files: Vec<CompareFileChange>,
+}
+
+fn parse_commit_summaries_z(raw: &[u8]) -> Vec<CommitSummary> {
+    let mut out = Vec::new();
+    for rec in raw.split(|b| *b == 0) {
+        if rec.is_empty() {
+            continue;
+        }
+        let s = String::from_utf8_lossy(rec);
+        let f: Vec<&str> = s.trim_start_matches('\n').split('\x1f').collect();
+        if f.len() < 5 {
+            continue;
+        }
+        out.push(CommitSummary {
+            oid: f[0].to_string(),
+            short_oid: f[1].to_string(),
+            author_name: f[2].to_string(),
+            author_time: f[3].parse().unwrap_or(0),
+            summary: f[4].to_string(),
+        });
+    }
+    out
 }
 
 fn validate_rev_input(rev: &str) -> AppResult<&str> {
@@ -535,6 +559,8 @@ pub async fn compare_commits(
             mode: mode_str.to_string(),
             behind_count: 0,
             ahead_count: 0,
+            behind_commits: Vec::new(),
+            ahead_commits: Vec::new(),
             total_additions: 0,
             total_deletions: 0,
             files: Vec::new(),
@@ -570,10 +596,28 @@ pub async fn compare_commits(
         format!("{}...{}", base.oid, target.oid),
     ];
 
-    let (ns_res, num_res, count_res) = tokio::join!(
+    let ahead_log_args = vec![
+        "log".into(),
+        "-n150".into(),
+        "-z".into(),
+        "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s".into(),
+        format!("{}..{}", base.oid, target.oid),
+    ];
+
+    let behind_log_args = vec![
+        "log".into(),
+        "-n150".into(),
+        "-z".into(),
+        "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s".into(),
+        format!("{}..{}", target.oid, base.oid),
+    ];
+
+    let (ns_res, num_res, count_res, ahead_log_res, behind_log_res) = tokio::join!(
         runner.run_args(repo_path, ns_args),
         runner.run_args(repo_path, num_args),
-        runner.run_args(repo_path, count_args)
+        runner.run_args(repo_path, count_args),
+        runner.run_args(repo_path, ahead_log_args),
+        runner.run_args(repo_path, behind_log_args)
     );
 
     let ns_out = ns_res?;
@@ -590,6 +634,13 @@ pub async fn compare_commits(
         Err(_) => (0, 0),
     };
 
+    let ahead_commits = ahead_log_res
+        .map(|o| parse_commit_summaries_z(&o.stdout))
+        .unwrap_or_default();
+    let behind_commits = behind_log_res
+        .map(|o| parse_commit_summaries_z(&o.stdout))
+        .unwrap_or_default();
+
     let files = merge_compare_files(&ns_out.stdout, &num_out.stdout);
     let total_additions = files.iter().map(|f| f.additions).sum();
     let total_deletions = files.iter().map(|f| f.deletions).sum();
@@ -600,6 +651,8 @@ pub async fn compare_commits(
         mode: mode_str.to_string(),
         behind_count,
         ahead_count,
+        behind_commits,
+        ahead_commits,
         total_additions,
         total_deletions,
         files,

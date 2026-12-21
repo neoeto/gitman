@@ -8,6 +8,7 @@ import { confirmDialog } from "@/stores/dialogStore";
 import type {
   AppErrorPayload,
   BisectState,
+  CompareMode,
   GitAuthInput,
   GitEnvInfo,
   GitLogEntry,
@@ -147,11 +148,15 @@ export interface CompareRequest {
   seq: number;
   baseRev?: string;
   targetRev?: string;
+  mode?: CompareMode;
+  initialTab?: "files" | "commits";
+  maximize?: boolean;
 }
 export const [compareRequest, setCompareRequest] = createSignal<CompareRequest | null>(null);
 export const [activeConflictFile, setActiveConflictFile] = createSignal<string | null>(null);
 export const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
 export const [conflictMaximized, setConflictMaximized] = createSignal(false);
+export const [diffMaximized, setDiffMaximized] = createSignal(false);
 export const [consoleOpen, setConsoleOpen] = createSignal(false);
 export const [gitLogs, setGitLogs] = createSignal<GitLogEntry[]>([]);
 export const [consoleUnreadErrors, setConsoleUnreadErrors] = createSignal(0);
@@ -169,9 +174,86 @@ export async function clearGitLogs() {
 }
 
 let compareReqSeq = 1;
-export function openCommitCompare(baseRev?: string, targetRev?: string) {
-  setCompareRequest({ seq: compareReqSeq++, baseRev, targetRev });
+export function openCommitCompare(
+  baseRev?: string,
+  targetRev?: string,
+  mode?: CompareMode,
+  options?: { initialTab?: "files" | "commits"; maximize?: boolean }
+) {
+  setCompareRequest({
+    seq: compareReqSeq++,
+    baseRev,
+    targetRev,
+    mode,
+    initialTab: options?.initialTab,
+    maximize: options?.maximize,
+  });
   setActiveView("history");
+}
+
+export function resolveRemoteRefForLocal(
+  localBranch?: string | null,
+  explicitUpstream?: string | null
+): string | null {
+  const allRefs = refs();
+  const remoteRefs = allRefs.filter((r) => r.kind === "remote");
+  if (explicitUpstream && explicitUpstream.trim()) {
+    return explicitUpstream.trim();
+  }
+  const branch = localBranch?.trim() || repoStatus()?.branch || null;
+  if (branch) {
+    const localRef = allRefs.find((r) => r.kind === "local" && r.name === branch);
+    if (localRef?.upstream) return localRef.upstream;
+    if (branch === repoStatus()?.branch && repoStatus()?.upstream) {
+      return repoStatus()!.upstream;
+    }
+    const originExact = remoteRefs.find((r) => r.name === `origin/${branch}`);
+    if (originExact) return originExact.name;
+    const anyRemoteExact = remoteRefs.find((r) => {
+      const slash = r.name.indexOf("/");
+      return slash !== -1 && r.name.slice(slash + 1) === branch;
+    });
+    if (anyRemoteExact) return anyRemoteExact.name;
+  }
+  return null;
+}
+
+export function resolveFallbackRemoteRef(): string | null {
+  const remoteRefs = refs().filter((r) => r.kind === "remote");
+  if (remoteRefs.length === 0) return null;
+  return (
+    remoteRefs.find((r) => r.name === "origin/main")?.name ??
+    remoteRefs.find((r) => r.name === "origin/master")?.name ??
+    remoteRefs[0].name
+  );
+}
+
+export function openCompareWithRemote(
+  localBranch?: string | null,
+  explicitUpstream?: string | null,
+  options?: { initialTab?: "files" | "commits"; maximize?: boolean }
+) {
+  const st = repoStatus();
+  const target = localBranch?.trim() || st?.branch || "HEAD";
+  const matchedRemote = resolveRemoteRefForLocal(target, explicitUpstream);
+  const base = matchedRemote ?? resolveFallbackRemoteRef();
+
+  if (!base) {
+    notify("info", t("compareNoRemoteBranch"));
+    openCommitCompare(undefined, target);
+    return;
+  }
+
+  // Pick smart diff mode: if target has 0 local commits ahead and only behind commits,
+  // two-dot shows incoming file diffs directly (three-dot would be empty).
+  const localRef = refs().find((r) => r.kind === "local" && r.name === target);
+  const ahead = localRef ? localRef.ahead : target === st?.branch ? st?.ahead ?? 0 : 0;
+  const behind = localRef ? localRef.behind : target === st?.branch ? st?.behind ?? 0 : 0;
+  const isTrackingMatch = matchedRemote !== null && base === matchedRemote;
+  const mode: CompareMode =
+    isTrackingMatch && ahead === 0 && behind > 0 ? "two-dot" : "three-dot";
+
+  openCommitCompare(base, target, mode, options);
 }
 
 let toastSeq = 1;
@@ -425,7 +507,11 @@ export async function initApp() {
         setFileHistoryTarget(null);
         setStashPreviewTarget(null);
         if (!hasOpenModal && conflictMaximized()) {
+          e.preventDefault();
           setConflictMaximized(false);
+        } else if (!hasOpenModal && diffMaximized()) {
+          e.preventDefault();
+          setDiffMaximized(false);
         }
       }
     });

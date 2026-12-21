@@ -14,6 +14,8 @@ import {
   History,
   Layers,
   Loader2,
+  Maximize2,
+  Minimize2,
   PanelBottomClose,
   RotateCcw,
   Search,
@@ -39,6 +41,8 @@ import {
   activeView,
   bisectState,
   compareRequest,
+  diffMaximized,
+  fetchActiveRepo,
   handleError,
   historyAuthor,
   historyFileFilter,
@@ -50,12 +54,17 @@ import {
   historySearchMode,
   loadHistory,
   notify,
+  openCompareWithRemote,
   prefs,
+  pullActiveRepo,
+  pushActiveRepo,
   refreshAllActiveRepo,
+  repoStatus,
   setActiveView,
   setBisectState,
   setBlameTarget,
   setCompareRequest,
+  setDiffMaximized,
   setFileHistoryTarget,
   setHistoryAuthor,
   setHistoryFileFilter,
@@ -192,6 +201,8 @@ export function HistoryView() {
   const [compareMode, setCompareMode] = createSignal<CompareMode>("two-dot");
   const [comparison, setComparison] = createSignal<CommitComparison | null>(null);
   const [compareLoading, setCompareLoading] = createSignal(false);
+  const [compareFetching, setCompareFetching] = createSignal(false);
+  const [compareTab, setCompareTab] = createSignal<"files" | "commits">("files");
   const [compareSelectedFile, setCompareSelectedFile] = createSignal<CompareFileChange | null>(null);
   const [compareFileDiff, setCompareFileDiff] = createSignal<ParsedDiff | null>(null);
 
@@ -235,10 +246,18 @@ export function HistoryView() {
 
   const isCompareActive = () => comparison() !== null || compareLoading();
   const isDetailVisible = () => detail() !== null && !detailCollapsed();
+  const isHistoryPaneMaximized = () =>
+    diffMaximized() && (isCompareActive() || isDetailVisible());
 
   const hideCommitDetail = () => {
     setCommitFileMenu(null);
     setDetailCollapsed(true);
+    setDiffMaximized(false);
+    scheduleVirtualMeasure();
+  };
+
+  const toggleHistoryPaneMaximize = () => {
+    setDiffMaximized((v) => !v);
     scheduleVirtualMeasure();
   };
 
@@ -366,6 +385,9 @@ export function HistoryView() {
       }
       if (isMultiSelectActive()) {
         clearMultiSelect();
+      } else if (isHistoryPaneMaximized()) {
+        setDiffMaximized(false);
+        scheduleVirtualMeasure();
       } else if (!isCompareActive() && isDetailVisible()) {
         hideCommitDetail();
       }
@@ -381,6 +403,16 @@ export function HistoryView() {
         if (v === "history") {
           requestAnimationFrame(() => rowVirtualizer.measure());
         }
+      },
+      { defer: true }
+    )
+  );
+
+  createEffect(
+    on(
+      diffMaximized,
+      () => {
+        scheduleVirtualMeasure();
       },
       { defer: true }
     )
@@ -414,6 +446,9 @@ export function HistoryView() {
         setCompareTargetInput("");
         setComparison(null);
         setCompareLoading(false);
+        setCompareFetching(false);
+        setCompareTab("files");
+        setDiffMaximized(false);
         setCompareSelectedFile(null);
         setCompareFileDiff(null);
         setCompareRequest(null);
@@ -501,9 +536,46 @@ export function HistoryView() {
     setCompareTargetInput("");
     setComparison(null);
     setCompareLoading(false);
+    setCompareTab("files");
+    setDiffMaximized(false);
     setCompareSelectedFile(null);
     setCompareFileDiff(null);
     scheduleVirtualMeasure();
+  };
+
+  const isComparingCurrentUpstream = () => {
+    const st = repoStatus();
+    if (!st?.branch || !st?.upstream) return false;
+    const base = compareBaseInput().trim();
+    const target = compareTargetInput().trim();
+    return base === st.upstream && (target === st.branch || target === "HEAD");
+  };
+
+  const handleCompareFetchRefresh = async () => {
+    setCompareFetching(true);
+    try {
+      await fetchActiveRepo();
+      const b = compareBaseInput().trim();
+      const tg = compareTargetInput().trim();
+      if (b && tg) {
+        await runComparison(b, tg, compareMode());
+      }
+    } finally {
+      setCompareFetching(false);
+    }
+  };
+
+  const handleCompareSync = async (action: "pull" | "push") => {
+    if (action === "pull") {
+      await pullActiveRepo();
+    } else {
+      await pushActiveRepo();
+    }
+    const b = compareBaseInput().trim();
+    const tg = compareTargetInput().trim();
+    if (b && tg) {
+      await runComparison(b, tg, compareMode());
+    }
   };
 
   const startCompareFromCommit = (oid: string) => {
@@ -593,14 +665,21 @@ export function HistoryView() {
     }
   };
 
-  // Consume external compare requests from Sidebar or CommandPalette
+  // Consume external compare requests from Sidebar, StatusBar, or CommandPalette
   createEffect(
     on(compareRequest, (req) => {
       if (!req) return;
       setCompareRequest(null);
       setCompareBarOpen(true);
+      if (req.mode) {
+        setCompareMode(req.mode);
+      }
+      setCompareTab(req.initialTab ?? "files");
+      if (req.maximize !== undefined) {
+        setDiffMaximized(req.maximize);
+      }
       if (req.baseRev && req.targetRev) {
-        void runComparison(req.baseRev, req.targetRev);
+        void runComparison(req.baseRev, req.targetRev, req.mode ?? compareMode());
       } else {
         setComparison(null);
         setCompareSelectedFile(null);
@@ -1044,6 +1123,7 @@ export function HistoryView() {
   return (
     <div class="flex h-full flex-col overflow-hidden">
       {/* Search & Filter Toolbar */}
+      <Show when={!isHistoryPaneMaximized()}>
       <div class="glass-content mb-2 flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-2">
         {/* Search Mode Switcher: Message / Pickaxe -S / Diff Regex -G */}
         <div
@@ -1215,9 +1295,10 @@ export function HistoryView() {
           <span class="hidden sm:inline">{t("compareCommits")}</span>
         </button>
       </div>
+      </Show>
 
       {/* Inline Multi-Select Action Bar */}
-      <Show when={isMultiSelectActive()}>
+      <Show when={isMultiSelectActive() && !isHistoryPaneMaximized()}>
         <div
           class="glass-content banner-enter mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11.5px]"
           style={{ "border-color": "var(--purple)" }}
@@ -1304,6 +1385,7 @@ export function HistoryView() {
           targetRev={compareTargetInput()}
           mode={compareMode()}
           loading={compareLoading()}
+          fetching={compareFetching()}
           onBaseChange={setCompareBaseInput}
           onTargetChange={setCompareTargetInput}
           onSelectBase={(rev) => {
@@ -1317,6 +1399,8 @@ export function HistoryView() {
             if (b) void runComparison(b, rev);
           }}
           onRunCompare={() => void runComparison(compareBaseInput(), compareTargetInput())}
+          onCompareUpstream={() => openCompareWithRemote()}
+          onFetchRefresh={() => void handleCompareFetchRefresh()}
           onSwap={swapCompare}
           onModeChange={handleCompareModeChange}
           onClose={exitCompare}
@@ -1326,7 +1410,12 @@ export function HistoryView() {
       {/* Main Split Area: Top Commit Graph + Bottom Commit Detail */}
       <div ref={splitAreaRef} class="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Top: Virtualized Canvas Commit Graph */}
-      <div class="glass-content flex flex-1 min-h-[140px] flex-col overflow-hidden rounded-xl">
+      <div
+        class="glass-content flex flex-1 min-h-[140px] flex-col overflow-hidden rounded-xl"
+        style={{
+          display: isHistoryPaneMaximized() ? "none" : undefined,
+        }}
+      >
         <div
           ref={scrollRef}
           class="flex-1 overflow-auto"
@@ -1473,7 +1562,7 @@ export function HistoryView() {
       </div>
 
       {/* Bottom: Commit Comparison OR Single Commit Detail & File Diff */}
-      <Show when={isCompareActive() || isDetailVisible()}>
+      <Show when={(isCompareActive() || isDetailVisible()) && !isHistoryPaneMaximized()}>
         <ResizeHandle
           orientation="horizontal"
           variant="gap"
@@ -1516,12 +1605,20 @@ export function HistoryView() {
             {(det) => (
               <div
                 ref={detailRowRef}
-                class="flex shrink-0 overflow-hidden"
-                style={{
-                  height: `${(layout.historyDetailRatio * 100).toFixed(2)}%`,
-                  "min-height": "160px",
-                  "max-height": "calc(100% - 148px)",
-                }}
+                class={
+                  isHistoryPaneMaximized()
+                    ? "flex min-h-0 flex-1 overflow-hidden"
+                    : "flex shrink-0 overflow-hidden"
+                }
+                style={
+                  isHistoryPaneMaximized()
+                    ? undefined
+                    : {
+                        height: `${(layout.historyDetailRatio * 100).toFixed(2)}%`,
+                        "min-height": "160px",
+                        "max-height": "calc(100% - 148px)",
+                      }
+                }
               >
                 <div
                   ref={metaCardRef}
@@ -1555,6 +1652,21 @@ export function HistoryView() {
                           }}
                         >
                           <Copy size={11} />
+                        </button>
+                        <button
+                          class={`glass-btn !p-1 shrink-0 ${
+                            isHistoryPaneMaximized() ? "!border-[var(--accent)]" : ""
+                          }`}
+                          title={
+                            isHistoryPaneMaximized()
+                              ? t("restoreDiffView")
+                              : t("maximizeDiffView")
+                          }
+                          onClick={toggleHistoryPaneMaximize}
+                        >
+                          <Show when={isHistoryPaneMaximized()} fallback={<Maximize2 size={11} />}>
+                            <Minimize2 size={11} />
+                          </Show>
                         </button>
                         <button
                           class="glass-btn !p-1 shrink-0"
@@ -1729,6 +1841,8 @@ export function HistoryView() {
                         : null
                     }
                     blameRev={det().oid}
+                    maximized={isHistoryPaneMaximized()}
+                    onToggleMaximize={toggleHistoryPaneMaximize}
                     onCollapse={hideCommitDetail}
                     collapseTitle={t("hideCommitDetail")}
                   />
@@ -1741,14 +1855,24 @@ export function HistoryView() {
         <CommitComparePanel
           comparison={comparison()}
           loading={compareLoading()}
+          baseLabel={compareBaseInput()}
+          targetLabel={compareTargetInput()}
           selectedFile={compareSelectedFile()}
           fileDiff={compareFileDiff()}
+          activeTab={compareTab()}
+          maximized={isHistoryPaneMaximized()}
+          canSyncPull={isComparingCurrentUpstream()}
+          canSyncPush={isComparingCurrentUpstream()}
+          onTabChange={setCompareTab}
           onSelectFile={(f) => {
             const comp = comparison();
             if (comp) void openCompareFile(comp, f);
           }}
           onSwap={swapCompare}
           onModeChange={handleCompareModeChange}
+          onToggleMaximize={toggleHistoryPaneMaximize}
+          onSyncPull={() => void handleCompareSync("pull")}
+          onSyncPush={() => void handleCompareSync("push")}
           onClose={exitCompare}
         />
       </Show>

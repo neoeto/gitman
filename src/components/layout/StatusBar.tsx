@@ -1,5 +1,5 @@
 import { createSignal, Show } from "solid-js";
-import { Loader2, Sparkles, Terminal, X } from "lucide-solid";
+import { GitCompareArrows, Loader2, Sparkles, Terminal, X } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
 import {
   activeRepoPath,
@@ -7,8 +7,10 @@ import {
   consoleOpen,
   consoleUnreadErrors,
   gitEnv,
+  openCompareWithRemote,
   prefs,
   repoStatus,
+  resolveRemoteRefForLocal,
   t,
   toggleGitConsole,
 } from "@/stores/appStore";
@@ -59,28 +61,32 @@ export function StatusBar() {
                   {repoStatus()?.branch}
                 </span>
                 <Show when={(repoStatus()?.behind ?? 0) > 0}>
-                  <span
-                    class="rounded-full px-1.5 py-[0.5px] font-mono text-[10px] font-semibold"
+                  <button
+                    type="button"
+                    class="rounded-full px-1.5 py-[0.5px] font-mono text-[10px] font-semibold cursor-pointer transition hover:brightness-110"
                     style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
-                    title={t("behindCommitsHint").replace(
+                    title={`${t("behindCommitsHint").replace(
                       "{count}",
                       String(repoStatus()?.behind ?? 0)
-                    )}
+                    )} · ${t("compareRemoteClickHint")}`}
+                    onClick={() => openCompareWithRemote()}
                   >
                     ↓{repoStatus()?.behind}
-                  </span>
+                  </button>
                 </Show>
                 <Show when={(repoStatus()?.ahead ?? 0) > 0}>
-                  <span
-                    class="rounded-full px-1.5 py-[0.5px] font-mono text-[10px] font-semibold"
+                  <button
+                    type="button"
+                    class="rounded-full px-1.5 py-[0.5px] font-mono text-[10px] font-semibold cursor-pointer transition hover:brightness-110"
                     style={{ background: "var(--success-soft)", color: "var(--success)" }}
-                    title={t("aheadCommitsHint").replace(
+                    title={`${t("aheadCommitsHint").replace(
                       "{count}",
                       String(repoStatus()?.ahead ?? 0)
-                    )}
+                    )} · ${t("compareRemoteClickHint")}`}
+                    onClick={() => openCompareWithRemote()}
                   >
                     ↑{repoStatus()?.ahead}
-                  </span>
+                  </button>
                 </Show>
               </span>
             </Show>
@@ -141,7 +147,21 @@ export function StatusBar() {
         x={branchMenu()?.x ?? 0}
         y={branchMenu()?.y ?? 0}
         header={branchMenuHeader()}
-        items={buildRepoSyncMenuItems({ isActiveRepo: true })}
+        items={(() => {
+          const base = buildRepoSyncMenuItems({ isActiveRepo: true });
+          const remoteRef = resolveRemoteRefForLocal(repoStatus()?.branch, repoStatus()?.upstream);
+          if (!remoteRef) return base;
+          return [
+            ...base,
+            { kind: "separator" },
+            {
+              kind: "item",
+              label: `${t("compareWithRemote")} (${remoteRef})`,
+              icon: <GitCompareArrows size={13} style={{ color: "var(--accent)" }} />,
+              onSelect: () => openCompareWithRemote(),
+            },
+          ];
+        })()}
         onClose={() => setBranchMenu(null)}
       />
     </footer>

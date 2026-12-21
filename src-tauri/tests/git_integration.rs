@@ -278,6 +278,10 @@ async fn compare_arbitrary_commits_and_file_diffs() {
     assert_eq!(two_dot.target.oid, feat_oid);
     assert_eq!(two_dot.behind_count, 1);
     assert_eq!(two_dot.ahead_count, 1);
+    assert_eq!(two_dot.ahead_commits.len(), 1);
+    assert_eq!(two_dot.ahead_commits[0].summary, "feat changes");
+    assert_eq!(two_dot.behind_commits.len(), 1);
+    assert_eq!(two_dot.behind_commits[0].summary, "main-only commit");
     // In two-dot diff (main -> feat), main_only.txt appears as deleted
     assert!(two_dot
         .files

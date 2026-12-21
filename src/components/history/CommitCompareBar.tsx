@@ -7,11 +7,21 @@ import {
   GitCompareArrows,
   Globe,
   Loader2,
+  RefreshCw,
   Tag,
   X,
 } from "lucide-solid";
 import type { CompareMode } from "@/lib/types";
-import { historyRows, refs, t } from "@/stores/appStore";
+import {
+  busyTask,
+  historyRows,
+  refs,
+  remotes,
+  repoStatus,
+  resolveFallbackRemoteRef,
+  resolveRemoteRefForLocal,
+  t,
+} from "@/stores/appStore";
 
 interface RevOption {
   value: string;
@@ -203,11 +213,14 @@ export interface CommitCompareBarProps {
   targetRev: string;
   mode: CompareMode;
   loading: boolean;
+  fetching?: boolean;
   onBaseChange: (rev: string) => void;
   onTargetChange: (rev: string) => void;
   onSelectBase: (rev: string) => void;
   onSelectTarget: (rev: string) => void;
   onRunCompare: () => void;
+  onCompareUpstream?: () => void;
+  onFetchRefresh?: () => void;
   onSwap: () => void;
   onModeChange: (mode: CompareMode) => void;
   onClose: () => void;
@@ -215,6 +228,19 @@ export interface CommitCompareBarProps {
 
 export function CommitCompareBar(props: CommitCompareBarProps) {
   const canRun = () => !!props.baseRev.trim() && !!props.targetRev.trim();
+  const quickRemoteRef = createMemo(() => {
+    const branch = repoStatus()?.branch;
+    return resolveRemoteRefForLocal(branch) ?? resolveFallbackRemoteRef();
+  });
+  const currentBranchLabel = () => repoStatus()?.branch || "HEAD";
+  const isAlreadyComparingRemote = () => {
+    const rem = quickRemoteRef();
+    if (!rem) return false;
+    return (
+      props.baseRev.trim() === rem &&
+      (props.targetRev.trim() === currentBranchLabel() || props.targetRev.trim() === "HEAD")
+    );
+  };
 
   return (
     <div
@@ -291,6 +317,37 @@ export function CommitCompareBar(props: CommitCompareBarProps) {
             A...B
           </button>
         </div>
+
+        <Show when={props.onCompareUpstream && quickRemoteRef() && !isAlreadyComparingRemote()}>
+          <button
+            type="button"
+            class="glass-btn !py-1 !px-2 text-[11px] shrink-0"
+            style={{ color: "var(--purple)" }}
+            title={`${t("compareWithRemote")}: ${quickRemoteRef()} → ${currentBranchLabel()}`}
+            onClick={() => props.onCompareUpstream?.()}
+          >
+            <Globe size={11} />
+            <span class="hidden md:inline">{t("compareWithUpstream")}</span>
+          </button>
+        </Show>
+
+        <Show when={props.onFetchRefresh && remotes().length > 0}>
+          <button
+            type="button"
+            class="glass-btn !py-1 !px-2 text-[11px] shrink-0"
+            disabled={props.fetching || !!busyTask()}
+            title={t("compareFetchRefreshHint")}
+            onClick={() => props.onFetchRefresh?.()}
+          >
+            <Show
+              when={props.fetching}
+              fallback={<RefreshCw size={11} />}
+            >
+              <Loader2 size={11} class="animate-spin" />
+            </Show>
+            <span class="hidden lg:inline">{t("compareFetchRefresh")}</span>
+          </button>
+        </Show>
 
         <button
           type="button"

@@ -12,6 +12,8 @@ import {
   Highlighter,
   History,
   Loader2,
+  Maximize2,
+  Minimize2,
   Minus,
   Plus,
   Rows3,
@@ -75,6 +77,8 @@ interface HunkDiffViewerProps {
   staged?: boolean;
   blameRev?: string | null;
   hideFileHistory?: boolean;
+  maximized?: boolean;
+  onToggleMaximize?: () => void;
   onCollapse?: () => void;
   collapseTitle?: string;
   onHunkAction?: (
@@ -847,7 +851,10 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
   };
 
   return (
-    <div class="glass-content flex h-full flex-col overflow-hidden rounded-xl">
+    <div
+      class="glass-content flex h-full flex-col overflow-hidden rounded-xl"
+      style={props.maximized ? { "box-shadow": "var(--glass-shadow-float)" } : undefined}
+    >
       <Show
         when={props.diff}
         fallback={
@@ -968,6 +975,17 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                   <FileSearch size={11} />
                   <span>{t("blame")}</span>
                 </button>
+                <Show when={props.onToggleMaximize}>
+                  <button
+                    class={`glass-btn !py-0.5 !px-1.5 text-[11px] ${
+                      props.maximized ? "!border-[var(--accent)]" : ""
+                    }`}
+                    onClick={() => props.onToggleMaximize?.()}
+                    title={props.maximized ? t("restoreDiffView") : t("maximizeDiffView")}
+                  >
+                    {props.maximized ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                  </button>
+                </Show>
                 <Show when={props.onCollapse}>
                   <button
                     class="glass-btn !py-0.5 !px-1.5 text-[11px]"
