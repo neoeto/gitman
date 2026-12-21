@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { Language } from "@codemirror/language";
 import {
   ArrowDown,
@@ -126,12 +126,26 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
   const [loadingGap, setLoadingGap] = createSignal<number | "all" | null>(null);
   const [customInputGap, setCustomInputGap] = createSignal<number | null>(null);
   const [customInputVal, setCustomInputVal] = createSignal("50");
+  const [bodyEl, setBodyEl] = createSignal<HTMLDivElement | undefined>();
 
   let langLoadSeq = 0;
   let contextSeq = 0;
   let bodyRef: HTMLDivElement | undefined;
   let splitStartRatio = layout.diffSplitRatio;
   let splitWidth = 600;
+
+  // Keep sticky horizontal headers clamped to the scroll viewport width while outer bars span full scrollWidth
+  createEffect(() => {
+    const el = bodyEl();
+    if (!el) return;
+    const syncViewportWidth = () => {
+      el.style.setProperty("--diff-viewport-w", `${el.clientWidth}px`);
+    };
+    syncViewportWidth();
+    const ro = new ResizeObserver(syncViewportWidth);
+    ro.observe(el);
+    onCleanup(() => ro.disconnect());
+  });
 
   const contextSourceKey = createMemo(() => {
     const src = props.contextSource;
@@ -670,14 +684,21 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
           const g = () => spec()!;
           return (
             <div
-              class="flex flex-wrap items-center justify-between gap-2 border-y px-3 py-1 font-sans text-[11px] select-none"
+              class="border-y font-sans text-[11px] select-none"
               style={{
                 background: "var(--diff-hunk-bg)",
                 color: "var(--diff-hunk-text)",
                 "border-color": "var(--divider)",
               }}
             >
-              <div class="sticky left-0 flex flex-wrap items-center gap-1.5">
+              <div
+                class="sticky left-0 flex flex-wrap items-center gap-1.5 px-3 py-1"
+                style={
+                  prefs().diffMode === "unified"
+                    ? { width: "var(--diff-viewport-w, 100%)" }
+                    : undefined
+                }
+              >
                 <Show
                   when={!isLoading()}
                   fallback={
@@ -1000,10 +1021,16 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
 
             {/* Body: single unified scrollable container for seamless context scrolling */}
             <div
-              ref={bodyRef}
+              ref={(el) => {
+                bodyRef = el;
+                setBodyEl(el);
+              }}
               class="flex-1 overflow-auto font-mono select-text"
               style={{ "font-size": `${prefs().fontSize}px` }}
             >
+              <div
+                class={prefs().diffMode === "unified" ? "min-w-full w-fit" : "w-full"}
+              >
               <Show when={d().isBinary}>
                 <div class="p-6 text-center text-[var(--text-muted)]">
                   Binary file changed (preview unavailable for non-text binary).
@@ -1047,13 +1074,21 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                         {/* Hunk header */}
                         <Show when={showHunkHeader()}>
                           <div
-                            class="sticky top-0 z-10 flex items-center justify-between gap-2 border-y px-3 py-1 text-[11px]"
+                            class="sticky top-0 z-10 border-y text-[11px]"
                             style={{
                               background: "var(--glass-content-bg)",
                               color: "var(--diff-hunk-text)",
                               "border-color": "var(--divider)",
                             }}
                           >
+                            <div
+                              class="sticky left-0 flex items-center justify-between gap-2 px-3 py-1"
+                              style={
+                                prefs().diffMode === "unified"
+                                  ? { width: "var(--diff-viewport-w, 100%)" }
+                                  : undefined
+                              }
+                            >
                             <span class="truncate font-mono">{hunk.header}</span>
                             <Show when={props.interactive && props.onHunkAction}>
                               <div class="flex shrink-0 items-center gap-1">
@@ -1113,6 +1148,7 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                                 </Show>
                               </div>
                             </Show>
+                            </div>
                           </div>
                         </Show>
 
@@ -1323,6 +1359,7 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                   );
                 }}
               </For>
+              </div>
             </div>
           </>
         )}

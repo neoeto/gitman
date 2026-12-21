@@ -2,6 +2,7 @@ import { createStore } from "solid-js/store";
 
 export interface LayoutState {
   sidebarWidth: number;
+  sidebarReposHeight: number | null;
   changesLeftWidth: number;
   filesLeftWidth: number;
   changesComposerHeight: number;
@@ -20,6 +21,7 @@ export interface LayoutState {
 
 export const LAYOUT_LIMITS = {
   sidebarWidth: { min: 180, max: 520 },
+  sidebarReposHeight: { min: 120, max: 640 },
   changesLeftWidth: { min: 220, max: 640 },
   filesLeftWidth: { min: 220, max: 620 },
   changesComposerHeight: { min: 148, max: 520 },
@@ -34,6 +36,7 @@ export const LAYOUT_LIMITS = {
 
 export const DEFAULT_LAYOUT: LayoutState = {
   sidebarWidth: 260,
+  sidebarReposHeight: null,
   changesLeftWidth: 320,
   filesLeftWidth: 300,
   changesComposerHeight: 196,
@@ -101,6 +104,16 @@ function sanitizeLayout(raw: unknown): LayoutState {
         )
       : null;
 
+  const sidebarReposRaw = obj.sidebarReposHeight;
+  const sidebarReposHeight =
+    typeof sidebarReposRaw === "number" && Number.isFinite(sidebarReposRaw)
+      ? clampNumber(
+          sidebarReposRaw,
+          LAYOUT_LIMITS.sidebarReposHeight.min,
+          LAYOUT_LIMITS.sidebarReposHeight.max
+        )
+      : null;
+
   const changesViewMode: "flat" | "tree" =
     obj.changesViewMode === "flat" || obj.changesViewMode === "tree"
       ? obj.changesViewMode
@@ -108,6 +121,7 @@ function sanitizeLayout(raw: unknown): LayoutState {
 
   return {
     sidebarWidth: numOr("sidebarWidth", DEFAULT_LAYOUT.sidebarWidth),
+    sidebarReposHeight,
     changesLeftWidth: numOr("changesLeftWidth", DEFAULT_LAYOUT.changesLeftWidth),
     filesLeftWidth: numOr("filesLeftWidth", DEFAULT_LAYOUT.filesLeftWidth),
     changesComposerHeight: numOr(
@@ -159,6 +173,7 @@ export function persistLayout() {
   try {
     const snapshot: LayoutState = {
       sidebarWidth: layout.sidebarWidth,
+      sidebarReposHeight: layout.sidebarReposHeight,
       changesLeftWidth: layout.changesLeftWidth,
       filesLeftWidth: layout.filesLeftWidth,
       changesComposerHeight: layout.changesComposerHeight,

@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FolderGit2,
   FolderOpen,
   FolderPlus,
   GitBranch,
@@ -45,6 +46,8 @@ import {
   refreshAllActiveRepo,
   refs,
   remotes,
+  repos,
+  repoStatus,
   resolveRemoteRefForLocal,
   runRemoteWithAuth,
   runWithProgress,
@@ -60,6 +63,7 @@ import {
   stashes,
   submodules,
   t,
+  tabs,
   worktrees,
 } from "@/stores/appStore";
 import {
@@ -68,12 +72,25 @@ import {
   type ContextMenuHeader,
   preventContextMenuSelection,
 } from "@/components/common/ContextMenu";
+import { ResizeHandle } from "@/components/common/ResizeHandle";
 import { buildRepoSyncMenuItems } from "@/components/common/repoContextItems";
 import { RepoListSection } from "@/components/layout/RepoListSection";
 import { confirmDialog, promptDialog } from "@/stores/dialogStore";
+import {
+  clampNumber,
+  LAYOUT_LIMITS,
+  layout,
+  persistLayout,
+  resetLayoutKey,
+  updateLayout,
+} from "@/stores/layoutStore";
 
 export function Sidebar() {
-  let scrollContainerRef: HTMLDivElement | undefined;
+  let asideRef: HTMLElement | undefined;
+  let reposBlockRef: HTMLDivElement | undefined;
+  let reposScrollRef: HTMLDivElement | undefined;
+  let reposDragStartHeight = 240;
+  const [openRepos, setOpenRepos] = createSignal(true);
   const [openWt, setOpenWt] = createSignal(true);
   const [openLocal, setOpenLocal] = createSignal(true);
   const [openRemote, setOpenRemote] = createSignal(false);
@@ -105,6 +122,32 @@ export function Sidebar() {
   const localRefs = createMemo(() => refs().filter((r) => r.kind === "local"));
   const remoteRefs = createMemo(() => refs().filter((r) => r.kind === "remote"));
   const tagRefs = createMemo(() => refs().filter((r) => r.kind === "tag"));
+
+  const activeRepoMeta = createMemo(() => {
+    const p = activeRepoPath();
+    if (!p) return null;
+    const tab = tabs().find((item) => item.path === p);
+    const repo = repos().find((item) => item.path === p);
+    const st = repoStatus();
+    const fallbackName = p.split(/[\\/]/).filter(Boolean).pop() || p;
+    return {
+      path: p,
+      name: tab?.label || repo?.name || fallbackName,
+      isWorktree: !!tab?.isWorktree,
+      branch: st?.branch || null,
+    };
+  });
+
+  const clampReposHeight = (next: number) => {
+    const totalH = asideRef?.clientHeight ?? window.innerHeight;
+    const dynamicMax = Math.min(
+      LAYOUT_LIMITS.sidebarReposHeight.max,
+      Math.max(LAYOUT_LIMITS.sidebarReposHeight.min, totalH - 160)
+    );
+    return Math.round(
+      clampNumber(next, LAYOUT_LIMITS.sidebarReposHeight.min, dynamicMax)
+    );
+  };
 
   const handleOpenRepo = async () => {
     const selected = await open({ directory: true, multiple: false });
@@ -817,40 +860,172 @@ export function Sidebar() {
     "flex w-full items-center justify-between rounded-lg px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer";
 
   return (
-    <aside class="glass-panel flex flex-1 min-w-0 flex-col overflow-hidden rounded-2xl m-2 mr-0">
-      {/* Quick Repo actions */}
-      <div class="flex items-center gap-1.5 border-b p-2" style={{ "border-color": "var(--divider)" }}>
-        <button class="glass-btn flex-1 !py-1 !px-2 text-[11.5px]" onClick={() => void handleOpenRepo()} title={t("openLocalRepo")}>
-          <FolderPlus size={12} />
-          <span class="truncate">{t("openRepo")}</span>
-        </button>
-        <button class="glass-btn flex-1 !py-1 !px-2 text-[11.5px]" onClick={() => setCloneModalOpen(true)} title={t("cloneFromUrl")}>
-          <Cloud size={12} />
-          <span class="truncate">{t("cloneRepo")}</span>
-        </button>
-        <button
-          class="glass-btn !py-1 !px-1.5 text-[11.5px] shrink-0"
-          onClick={() => setSidebarCollapsed(true)}
-          title={`${t("toggleSidebar")} (⌘\\)`}
+    <aside
+      ref={asideRef}
+      class="flex flex-1 min-w-0 min-h-0 flex-col p-2 pr-0"
+    >
+      {/* Block 1: Parent Repositories Card */}
+      <div
+        ref={reposBlockRef}
+        class={`glass-panel flex min-h-0 flex-col overflow-hidden rounded-2xl ${
+          !activeRepoPath()
+            ? "flex-1"
+            : openRepos()
+            ? "shrink-0 min-h-[120px]"
+            : "shrink-0"
+        }`}
+        style={
+          activeRepoPath() && openRepos()
+            ? layout.sidebarReposHeight !== null
+              ? {
+                  height: `${layout.sidebarReposHeight}px`,
+                  "max-height": "calc(100% - 148px)",
+                }
+              : {
+                  "max-height": "45%",
+                }
+            : undefined
+        }
+      >
+        {/* Quick Repo actions */}
+        <div
+          class="flex shrink-0 items-center gap-1.5 border-b p-2"
+          style={{ "border-color": "var(--divider)" }}
         >
-          <PanelLeftClose size={12} />
-        </button>
+          <button
+            class="glass-btn flex-1 !py-1 !px-2 text-[11.5px]"
+            onClick={() => void handleOpenRepo()}
+            title={t("openLocalRepo")}
+          >
+            <FolderPlus size={12} />
+            <span class="truncate">{t("openRepo")}</span>
+          </button>
+          <button
+            class="glass-btn flex-1 !py-1 !px-2 text-[11.5px]"
+            onClick={() => setCloneModalOpen(true)}
+            title={t("cloneFromUrl")}
+          >
+            <Cloud size={12} />
+            <span class="truncate">{t("cloneRepo")}</span>
+          </button>
+          <button
+            class="glass-btn !py-1 !px-1.5 text-[11.5px] shrink-0"
+            onClick={() => setSidebarCollapsed(true)}
+            title={`${t("toggleSidebar")} (⌘\\)`}
+          >
+            <PanelLeftClose size={12} />
+          </button>
+        </div>
+
+        {/* Repositories (Grouped, Sortable, Filterable, Live Status) */}
+        <div
+          ref={reposScrollRef}
+          class="flex-1 min-h-0 overflow-y-auto px-1.5 py-2"
+        >
+          <RepoListSection
+            sectionBtnClass={sectionBtnClass}
+            scrollContainer={() => reposScrollRef}
+            open={openRepos()}
+            onOpenChange={setOpenRepos}
+          />
+        </div>
       </div>
 
-      <div
-        ref={scrollContainerRef}
-        class="flex-1 overflow-y-auto px-1.5 py-2 space-y-2"
-        onScroll={() => {
-          if (sidebarMenu()) setSidebarMenu(null);
-        }}
-      >
-        {/* Repositories (Grouped, Sortable, Filterable, Live Status) */}
-        <RepoListSection
-          sectionBtnClass={sectionBtnClass}
-          scrollContainer={() => scrollContainerRef}
-        />
+      {/* Block 2: Active Repository Contents Card (Child Scope) */}
+      <Show when={activeRepoPath()}>
+        <Show
+          when={openRepos()}
+          fallback={<div class="h-2 shrink-0" />}
+        >
+          <ResizeHandle
+            orientation="horizontal"
+            variant="gap"
+            title={t("resizeHeightHint")}
+            onDragStart={() => {
+              reposDragStartHeight =
+                layout.sidebarReposHeight ??
+                reposBlockRef?.getBoundingClientRect().height ??
+                240;
+            }}
+            onDrag={(dy) => {
+              updateLayout(
+                "sidebarReposHeight",
+                clampReposHeight(reposDragStartHeight + dy)
+              );
+            }}
+            onDragEnd={persistLayout}
+            onStep={(step) => {
+              const base =
+                layout.sidebarReposHeight ??
+                reposBlockRef?.getBoundingClientRect().height ??
+                240;
+              updateLayout("sidebarReposHeight", clampReposHeight(base + step), true);
+            }}
+            onReset={() => resetLayoutKey("sidebarReposHeight")}
+          />
+        </Show>
 
-        <Show when={activeRepoPath()}>
+        <section
+          class="glass-panel flex flex-1 min-h-[120px] flex-col overflow-hidden rounded-2xl"
+        >
+          {/* Pinned parent repository context header */}
+          <Show when={activeRepoMeta()}>
+            {(meta) => (
+              <div
+                class="flex shrink-0 items-center justify-between gap-1.5 border-b px-2.5 py-1.5"
+                style={{
+                  background: "var(--glass-pill-bg)",
+                  "border-color": "var(--divider)",
+                }}
+                title={`${t("currentRepoScope")}: ${meta().path}`}
+              >
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <Show
+                    when={meta().isWorktree}
+                    fallback={
+                      <FolderGit2
+                        size={12.5}
+                        class="shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                    }
+                  >
+                    <Layers
+                      size={12.5}
+                      class="shrink-0"
+                      style={{ color: "var(--purple)" }}
+                    />
+                  </Show>
+                  <span class="truncate text-[11.5px] font-semibold text-[var(--text-primary)]">
+                    {meta().name}
+                  </span>
+                </div>
+                <Show when={meta().branch}>
+                  <span
+                    class="max-w-[46%] shrink-0 truncate rounded-full px-1.5 py-[1px] font-mono text-[10px] font-medium"
+                    style={{
+                      background: meta().isWorktree
+                        ? "var(--purple-soft)"
+                        : "var(--accent-soft)",
+                      color: meta().isWorktree
+                        ? "var(--purple)"
+                        : "var(--accent)",
+                    }}
+                    title={meta().branch!}
+                  >
+                    {meta().branch}
+                  </span>
+                </Show>
+              </div>
+            )}
+          </Show>
+
+          <div
+            class="flex-1 min-h-0 overflow-y-auto px-1.5 py-2 space-y-2"
+            onScroll={() => {
+              if (sidebarMenu()) setSidebarMenu(null);
+            }}
+          >
           {/* Worktrees */}
           <div>
             <div class={sectionBtnClass} onClick={() => setOpenWt((v) => !v)}>
@@ -1599,8 +1774,9 @@ export function Sidebar() {
               </div>
             </Show>
           </div>
-        </Show>
-      </div>
+          </div>
+        </section>
+      </Show>
 
       <ContextMenu
         open={sidebarMenu() !== null}

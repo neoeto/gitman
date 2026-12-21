@@ -102,6 +102,8 @@ type DropTarget =
 export interface RepoListSectionProps {
   sectionBtnClass: string;
   scrollContainer?: () => HTMLElement | undefined;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 const COLOR_I18N: Record<RepoGroupColor, I18nKey> = {
@@ -114,7 +116,16 @@ const COLOR_I18N: Record<RepoGroupColor, I18nKey> = {
 };
 
 export function RepoListSection(props: RepoListSectionProps) {
-  const [openRepos, setOpenRepos] = createSignal(true);
+  const [internalOpenRepos, setInternalOpenRepos] = createSignal(true);
+  const openRepos = () => props.open ?? internalOpenRepos();
+  const setOpenRepos = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(openRepos()) : next;
+    if (props.onOpenChange) {
+      props.onOpenChange(resolved);
+    } else {
+      setInternalOpenRepos(resolved);
+    }
+  };
   const [searchOpen, setSearchOpen] = createSignal(false);
   const [searchQuery, setSearchQuery] = createSignal("");
   const [quickFilter, setQuickFilter] = createSignal<QuickFilter>("all");
