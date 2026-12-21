@@ -758,9 +758,49 @@ export function Sidebar() {
         kind: "item",
         label: t("compareWithHead"),
         icon: <GitCompareArrows size={13} class="opacity-75" />,
-        onSelect: () => openCommitCompare("HEAD", r.name),
+        onSelect: () => openCommitCompare("HEAD", r.name, "two-dot"),
       });
     }
+
+    const otherLocalBranches = localRefs().filter((other) => other.name !== r.name);
+    const allRemoteBranches = remoteRefs();
+    const compareBranchItems: ContextMenuEntry[] = [];
+    for (const other of otherLocalBranches) {
+      compareBranchItems.push({
+        kind: "item",
+        label: other.name,
+        icon: (
+          <GitBranch
+            size={12}
+            style={{ color: other.isHead ? "var(--accent)" : undefined }}
+            class={other.isHead ? undefined : "opacity-75"}
+          />
+        ),
+        badge: other.isHead ? "HEAD" : undefined,
+        onSelect: () => openCommitCompare(other.name, r.name, "two-dot"),
+      });
+    }
+    if (otherLocalBranches.length > 0 && allRemoteBranches.length > 0) {
+      compareBranchItems.push({ kind: "separator" });
+    }
+    for (const rem of allRemoteBranches) {
+      compareBranchItems.push({
+        kind: "item",
+        label: rem.name,
+        icon: <Globe size={12} style={{ color: "var(--purple)" }} />,
+        onSelect: () => openCommitCompare(rem.name, r.name, "two-dot"),
+      });
+    }
+    items.push({
+      kind: "submenu",
+      label: t("compareWithBranch"),
+      icon: <GitCompareArrows size={13} class="opacity-75" />,
+      disabled: compareBranchItems.length === 0,
+      searchable: true,
+      searchPlaceholder: t("compareSearchBranchPlaceholder"),
+      emptyText: t("compareNoMatchingBranches"),
+      items: compareBranchItems,
+    });
 
     items.push(
       {

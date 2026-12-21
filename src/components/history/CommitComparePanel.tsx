@@ -805,24 +805,40 @@ export function CommitComparePanel(props: CommitComparePanelProps) {
                         </div>
                       }
                     >
-                      {/* Outgoing / Local Ahead */}
+                      {/* Target-only / Outgoing Commits */}
                       <Show when={comp().aheadCount > 0}>
                         <div class="space-y-1">
-                          <div class="flex items-center justify-between px-1 text-[10.5px] font-semibold">
+                          <div class="flex items-center justify-between gap-2 px-1 text-[10.5px] font-semibold">
                             <span
-                              class="inline-flex items-center gap-1"
+                              class="inline-flex min-w-0 items-center gap-1"
                               style={{ color: "var(--success)" }}
+                              title={
+                                props.canSyncPull || props.canSyncPush
+                                  ? t("compareOutgoingCommits")
+                                  : t("compareOnlyInRef").replace(
+                                      "{ref}",
+                                      targetRefName() ?? comp().target.shortOid
+                                    )
+                              }
                             >
-                              <span>↑ {t("compareOutgoingCommits")}</span>
+                              <span class="truncate">
+                                ↑{" "}
+                                {props.canSyncPull || props.canSyncPush
+                                  ? t("compareOutgoingCommits")
+                                  : t("compareOnlyInRef").replace(
+                                      "{ref}",
+                                      targetRefName() ?? comp().target.shortOid
+                                    )}
+                              </span>
                               <span
-                                class="rounded-full px-1.5 py-[0.5px] font-mono text-[9.5px]"
+                                class="shrink-0 rounded-full px-1.5 py-[0.5px] font-mono text-[9.5px]"
                                 style={{ background: "var(--success-soft)" }}
                               >
                                 {comp().aheadCount}
                               </span>
                             </span>
                             <Show when={comp().aheadCount > comp().aheadCommits.length}>
-                              <span class="text-[9.5px] font-normal text-[var(--text-muted)]">
+                              <span class="shrink-0 text-[9.5px] font-normal text-[var(--text-muted)]">
                                 {t("compareCommitsCapped")}
                               </span>
                             </Show>
@@ -833,24 +849,40 @@ export function CommitComparePanel(props: CommitComparePanelProps) {
                         </div>
                       </Show>
 
-                      {/* Incoming / Remote Ahead */}
+                      {/* Base-only / Incoming Commits */}
                       <Show when={comp().behindCount > 0}>
                         <div class="space-y-1">
-                          <div class="flex items-center justify-between px-1 text-[10.5px] font-semibold">
+                          <div class="flex items-center justify-between gap-2 px-1 text-[10.5px] font-semibold">
                             <span
-                              class="inline-flex items-center gap-1"
+                              class="inline-flex min-w-0 items-center gap-1"
                               style={{ color: "var(--accent)" }}
+                              title={
+                                props.canSyncPull || props.canSyncPush
+                                  ? t("compareIncomingCommits")
+                                  : t("compareOnlyInRef").replace(
+                                      "{ref}",
+                                      baseRefName() ?? comp().base.shortOid
+                                    )
+                              }
                             >
-                              <span>↓ {t("compareIncomingCommits")}</span>
+                              <span class="truncate">
+                                ↓{" "}
+                                {props.canSyncPull || props.canSyncPush
+                                  ? t("compareIncomingCommits")
+                                  : t("compareOnlyInRef").replace(
+                                      "{ref}",
+                                      baseRefName() ?? comp().base.shortOid
+                                    )}
+                              </span>
                               <span
-                                class="rounded-full px-1.5 py-[0.5px] font-mono text-[9.5px]"
+                                class="shrink-0 rounded-full px-1.5 py-[0.5px] font-mono text-[9.5px]"
                                 style={{ background: "var(--accent-soft)" }}
                               >
                                 {comp().behindCount}
                               </span>
                             </span>
                             <Show when={comp().behindCount > comp().behindCommits.length}>
-                              <span class="text-[9.5px] font-normal text-[var(--text-muted)]">
+                              <span class="shrink-0 text-[9.5px] font-normal text-[var(--text-muted)]">
                                 {t("compareCommitsCapped")}
                               </span>
                             </Show>
