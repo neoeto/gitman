@@ -14,6 +14,7 @@ import {
   History,
   Layers,
   Loader2,
+  PanelBottomClose,
   RotateCcw,
   Search,
   Trash2,
@@ -179,6 +180,7 @@ export function HistoryView() {
 
   const [selectedOid, setSelectedOid] = createSignal<string | null>(null);
   const [detail, setDetail] = createSignal<CommitDetail | null>(null);
+  const [detailCollapsed, setDetailCollapsed] = createSignal(false);
   const [selectedFile, setSelectedFile] = createSignal<string | null>(null);
   const [fileDiff, setFileDiff] = createSignal<ParsedDiff | null>(null);
   const [debounceTimer, setDebounceTimer] = createSignal<number | undefined>(undefined);
@@ -232,6 +234,13 @@ export function HistoryView() {
   let compareDiffSeq = 0;
 
   const isCompareActive = () => comparison() !== null || compareLoading();
+  const isDetailVisible = () => detail() !== null && !detailCollapsed();
+
+  const hideCommitDetail = () => {
+    setCommitFileMenu(null);
+    setDetailCollapsed(true);
+    scheduleVirtualMeasure();
+  };
 
   const rowVirtualizer = createVirtualizer({
     get count() {
@@ -334,17 +343,31 @@ export function HistoryView() {
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (
-        e.key === "Escape" &&
-        activeView() === "history" &&
-        isMultiSelectActive() &&
-        !contextMenu() &&
-        !commitFileMenu() &&
-        !editCommitOid() &&
-        !squashRows() &&
-        !createTagTarget() &&
-        !applyPatchOpen()
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        activeView() !== "history" ||
+        contextMenu() ||
+        commitFileMenu() ||
+        editCommitOid() ||
+        squashRows() ||
+        createTagTarget() ||
+        applyPatchOpen()
       ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (isMultiSelectActive()) {
         clearMultiSelect();
+      } else if (!isCompareActive() && isDetailVisible()) {
+        hideCommitDetail();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -383,6 +406,7 @@ export function HistoryView() {
         compareDiffSeq++;
         setSelectedOid(null);
         setDetail(null);
+        setDetailCollapsed(false);
         setSelectedFile(null);
         setFileDiff(null);
         setCompareBarOpen(false);
@@ -516,6 +540,12 @@ export function HistoryView() {
   };
 
   const selectCommit = async (oid: string) => {
+    if (detailCollapsed() && selectedOid() === oid && detail()?.oid === oid) {
+      setDetailCollapsed(false);
+      scheduleVirtualMeasure();
+      return;
+    }
+    setDetailCollapsed(false);
     setSelectedOid(oid);
     setSelectedFile(null);
     setFileDiff(null);
@@ -1443,7 +1473,7 @@ export function HistoryView() {
       </div>
 
       {/* Bottom: Commit Comparison OR Single Commit Detail & File Diff */}
-      <Show when={isCompareActive() || detail()}>
+      <Show when={isCompareActive() || isDetailVisible()}>
         <ResizeHandle
           orientation="horizontal"
           variant="gap"
@@ -1482,7 +1512,7 @@ export function HistoryView() {
       <Show
         when={isCompareActive()}
         fallback={
-          <Show when={detail()}>
+          <Show when={isDetailVisible() ? detail() : null}>
             {(det) => (
               <div
                 ref={detailRowRef}
@@ -1515,16 +1545,25 @@ export function HistoryView() {
                   >
                     <div class="flex items-start justify-between gap-2">
                       <div class="font-semibold text-[12.5px] select-text">{det().summary}</div>
-                      <button
-                        class="glass-btn !p-1 shrink-0"
-                        title={t("copyHash")}
-                        onClick={() => {
-                          void navigator.clipboard.writeText(det().oid);
-                          notify("info", `Copied ${det().oid.slice(0, 7)}`);
-                        }}
-                      >
-                        <Copy size={11} />
-                      </button>
+                      <div class="flex shrink-0 items-center gap-1">
+                        <button
+                          class="glass-btn !p-1 shrink-0"
+                          title={t("copyHash")}
+                          onClick={() => {
+                            void navigator.clipboard.writeText(det().oid);
+                            notify("info", `Copied ${det().oid.slice(0, 7)}`);
+                          }}
+                        >
+                          <Copy size={11} />
+                        </button>
+                        <button
+                          class="glass-btn !p-1 shrink-0"
+                          title={t("hideCommitDetail")}
+                          onClick={hideCommitDetail}
+                        >
+                          <PanelBottomClose size={11} />
+                        </button>
+                      </div>
                     </div>
                     <Show when={det().body}>
                       <pre class="mt-1 whitespace-pre-wrap text-[11px] text-[var(--text-secondary)] select-text">
@@ -1690,6 +1729,8 @@ export function HistoryView() {
                         : null
                     }
                     blameRev={det().oid}
+                    onCollapse={hideCommitDetail}
+                    collapseTitle={t("hideCommitDetail")}
                   />
                 </div>
               </div>

@@ -3,6 +3,7 @@ import type { Language } from "@codemirror/language";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   ChevronsUpDown,
   Columns2,
   Eye,
@@ -74,6 +75,8 @@ interface HunkDiffViewerProps {
   staged?: boolean;
   blameRev?: string | null;
   hideFileHistory?: boolean;
+  onCollapse?: () => void;
+  collapseTitle?: string;
   onHunkAction?: (
     hunkIndex: number,
     lineIndices: number[],
@@ -965,6 +968,15 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                   <FileSearch size={11} />
                   <span>{t("blame")}</span>
                 </button>
+                <Show when={props.onCollapse}>
+                  <button
+                    class="glass-btn !py-0.5 !px-1.5 text-[11px]"
+                    onClick={() => props.onCollapse?.()}
+                    title={props.collapseTitle ?? t("hideCommitDetail")}
+                  >
+                    <ChevronDown size={12} />
+                  </button>
+                </Show>
               </div>
             </div>
 
