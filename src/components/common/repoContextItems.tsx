@@ -28,12 +28,19 @@ export interface BuildRepoSyncItemsOptions {
   beforeAction?: () => Promise<void>;
   /** Whether to show keyboard shortcut hints on the right side. Default true. */
   showShortcuts?: boolean;
+  /** Whether to show remote sync items (Pull / Fetch / Push). Default true. */
+  showRemoteActions?: boolean;
 }
 
 export function buildRepoSyncMenuItems(
   options: BuildRepoSyncItemsOptions = {}
 ): ContextMenuEntry[] {
-  const { isActiveRepo = true, beforeAction, showShortcuts = true } = options;
+  const {
+    isActiveRepo = true,
+    beforeAction,
+    showShortcuts = true,
+    showRemoteActions = true,
+  } = options;
   const st = isActiveRepo ? repoStatus() : null;
   const behind = st?.behind ?? 0;
   const ahead = st?.ahead ?? 0;
@@ -48,56 +55,63 @@ export function buildRepoSyncMenuItems(
     })();
   };
 
-  return [
-    {
-      kind: "item",
-      label: t("pull"),
-      icon: (
-        <ArrowDown
-          size={13}
-          style={behind > 0 ? { color: "var(--accent)" } : undefined}
-          class={behind > 0 ? undefined : "opacity-80"}
-        />
-      ),
-      badge: behind > 0 ? `↓${behind}` : undefined,
-      badgeColor: "var(--accent)",
-      badgeBg: "var(--accent-soft)",
-      shortcut: showShortcuts ? SYNC_SHORTCUTS.pull : undefined,
-      accent: behind > 0,
-      disabled: busy,
-      onSelect: () => runAction(() => pullActiveRepo()),
-    },
-    {
-      kind: "item",
-      label: t("fetch"),
-      icon: <CloudDownload size={13} class="opacity-80" />,
-      shortcut: showShortcuts ? SYNC_SHORTCUTS.fetch : undefined,
-      disabled: busy,
-      onSelect: () => runAction(() => fetchActiveRepo()),
-    },
-    {
-      kind: "item",
-      label: t("push"),
-      icon: (
-        <ArrowUp
-          size={13}
-          style={ahead > 0 ? { color: "var(--success)" } : undefined}
-          class={ahead > 0 ? undefined : "opacity-80"}
-        />
-      ),
-      badge: ahead > 0 ? `↑${ahead}` : undefined,
-      badgeColor: "var(--success)",
-      badgeBg: "var(--success-soft)",
-      shortcut: showShortcuts ? SYNC_SHORTCUTS.push : undefined,
-      disabled: busy,
-      onSelect: () => runAction(() => pushActiveRepo()),
-    },
-    {
-      kind: "item",
-      label: t("refresh"),
-      icon: <RefreshCw size={13} class="opacity-80" />,
-      shortcut: showShortcuts ? SYNC_SHORTCUTS.refresh : undefined,
-      onSelect: () => runAction(() => refreshAllActiveRepo()),
-    },
-  ];
+  const items: ContextMenuEntry[] = [];
+
+  if (showRemoteActions) {
+    items.push(
+      {
+        kind: "item",
+        label: t("pull"),
+        icon: (
+          <ArrowDown
+            size={13}
+            style={behind > 0 ? { color: "var(--accent)" } : undefined}
+            class={behind > 0 ? undefined : "opacity-80"}
+          />
+        ),
+        badge: behind > 0 ? `↓${behind}` : undefined,
+        badgeColor: "var(--accent)",
+        badgeBg: "var(--accent-soft)",
+        shortcut: showShortcuts ? SYNC_SHORTCUTS.pull : undefined,
+        accent: behind > 0,
+        disabled: busy,
+        onSelect: () => runAction(() => pullActiveRepo()),
+      },
+      {
+        kind: "item",
+        label: t("fetch"),
+        icon: <CloudDownload size={13} class="opacity-80" />,
+        shortcut: showShortcuts ? SYNC_SHORTCUTS.fetch : undefined,
+        disabled: busy,
+        onSelect: () => runAction(() => fetchActiveRepo()),
+      },
+      {
+        kind: "item",
+        label: t("push"),
+        icon: (
+          <ArrowUp
+            size={13}
+            style={ahead > 0 ? { color: "var(--success)" } : undefined}
+            class={ahead > 0 ? undefined : "opacity-80"}
+          />
+        ),
+        badge: ahead > 0 ? `↑${ahead}` : undefined,
+        badgeColor: "var(--success)",
+        badgeBg: "var(--success-soft)",
+        shortcut: showShortcuts ? SYNC_SHORTCUTS.push : undefined,
+        disabled: busy,
+        onSelect: () => runAction(() => pushActiveRepo()),
+      }
+    );
+  }
+
+  items.push({
+    kind: "item",
+    label: t("refresh"),
+    icon: <RefreshCw size={13} class="opacity-80" />,
+    shortcut: showShortcuts ? SYNC_SHORTCUTS.refresh : undefined,
+    onSelect: () => runAction(() => refreshAllActiveRepo()),
+  });
+
+  return items;
 }

@@ -148,7 +148,11 @@ export function StatusBar() {
         y={branchMenu()?.y ?? 0}
         header={branchMenuHeader()}
         items={(() => {
-          const base = buildRepoSyncMenuItems({ isActiveRepo: true });
+          const hasUpstream = Boolean(repoStatus()?.upstream?.trim());
+          const base = buildRepoSyncMenuItems({
+            isActiveRepo: true,
+            showRemoteActions: hasUpstream,
+          });
           const remoteRef = resolveRemoteRefForLocal(repoStatus()?.branch, repoStatus()?.upstream);
           if (!remoteRef) return base;
           return [

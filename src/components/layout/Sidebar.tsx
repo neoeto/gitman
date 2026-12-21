@@ -687,8 +687,60 @@ export function Sidebar() {
 
     // Local branch
     const items: ContextMenuEntry[] = [];
+    const upstream = r.upstream?.trim() || null;
+    const hasUpstream = Boolean(upstream);
+    const configuredRemotes = remotes();
     if (r.isHead) {
-      items.push(...buildRepoSyncMenuItems({ isActiveRepo: true }), { kind: "separator" });
+      items.push(...buildRepoSyncMenuItems({ isActiveRepo: true, showRemoteActions: hasUpstream }));
+      if (configuredRemotes.length > 0) {
+        const trackedRemote = upstream
+          ? [...configuredRemotes]
+              .sort((a, b) => b.name.length - a.name.length)
+              .find((rem) => upstream.startsWith(`${rem.name}/`))?.name ?? null
+          : null;
+        items.push({
+          kind: "submenu",
+          label: t("pushToRemote"),
+          icon: <Upload size={13} class="opacity-80" />,
+          disabled: !!busyTask(),
+          items: configuredRemotes.map((rem) => {
+            const isTracked = rem.name === trackedRemote;
+            return {
+              kind: "item" as const,
+              label: rem.name,
+              icon: (
+                <Globe
+                  size={12}
+                  style={{ color: isTracked ? "var(--accent)" : "var(--purple)" }}
+                />
+              ),
+              accent: isTracked,
+              badge: isTracked ? "upstream" : undefined,
+              disabled: !!busyTask(),
+              onSelect: () => {
+                const remoteUrl = rem.pushUrl || rem.fetchUrl || undefined;
+                void runRemoteWithAuth(
+                  `${t("push")} ${r.name} → ${rem.name}`,
+                  remoteUrl,
+                  (jobId, push, auth) =>
+                    ipc.pushBranch(
+                      jobId,
+                      p,
+                      rem.name,
+                      r.name,
+                      false,
+                      !hasUpstream,
+                      false,
+                      push,
+                      auth
+                    )
+                );
+              },
+            };
+          }),
+        });
+      }
+      items.push({ kind: "separator" });
     } else {
       items.push(
         {
@@ -721,7 +773,7 @@ export function Sidebar() {
     }
 
     const defaultRemote = remotes().find((x) => x.name === "origin")?.name ?? remotes()[0]?.name ?? null;
-    if (!r.isHead && defaultRemote) {
+    if (!r.isHead && defaultRemote && hasUpstream) {
       items.push({
         kind: "item",
         label: t("pushBranch"),
