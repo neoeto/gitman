@@ -455,7 +455,7 @@ export function CommitComparePanel(props: CommitComparePanelProps) {
                           class="shrink-0 rounded px-1 py-[0.5px] font-mono text-[9.5px] font-bold"
                           style={{ background: "var(--purple)", color: "#fff" }}
                         >
-                          BASE
+                          {t("badgeBase")}
                         </span>
                         <Show when={baseRefName()}>
                           {(name) => (
@@ -477,7 +477,7 @@ export function CommitComparePanel(props: CommitComparePanelProps) {
                         title={t("copyHash")}
                         onClick={() => {
                           void navigator.clipboard.writeText(comp().base.oid);
-                          notify("info", `Copied ${comp().base.shortOid}`);
+                          notify("info", `${t("copiedToClipboard")} ${comp().base.shortOid}`);
                         }}
                       >
                         <Copy size={10} />
@@ -512,7 +512,7 @@ export function CommitComparePanel(props: CommitComparePanelProps) {
                           class="shrink-0 rounded px-1 py-[0.5px] font-mono text-[9.5px] font-bold"
                           style={{ background: "var(--accent)", color: "#fff" }}
                         >
-                          TARGET
+                          {t("badgeTarget")}
                         </span>
                         <Show when={targetRefName()}>
                           {(name) => (
@@ -534,7 +534,7 @@ export function CommitComparePanel(props: CommitComparePanelProps) {
                         title={t("copyHash")}
                         onClick={() => {
                           void navigator.clipboard.writeText(comp().target.oid);
-                          notify("info", `Copied ${comp().target.shortOid}`);
+                          notify("info", `${t("copiedToClipboard")} ${comp().target.shortOid}`);
                         }}
                       >
                         <Copy size={10} />

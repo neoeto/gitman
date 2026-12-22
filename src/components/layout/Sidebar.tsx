@@ -317,7 +317,7 @@ export function Sidebar() {
     if (!p) return;
     try {
       await ipc.checkoutBranch(p, r.name, r.kind === "remote");
-      notify("success", `Switched to ${r.name}`);
+      notify("success", t("switchedToBranch", { name: r.name }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -346,7 +346,7 @@ export function Sidebar() {
     if (!ok) return;
     try {
       await ipc.deleteBranch(p, r.name, force, isRemote);
-      notify("success", `Deleted ${r.name}`);
+      notify("success", t("deletedBranchToast", { name: r.name }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -387,7 +387,7 @@ export function Sidebar() {
     if (!name?.trim()) return;
     try {
       await ipc.createBranch(p, name.trim(), startRef, true);
-      notify("success", `Created & switched to ${name.trim()}`);
+      notify("success", t("createdSwitchedBranch", { name: name.trim() }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -399,7 +399,7 @@ export function Sidebar() {
     if (!p) return;
     try {
       const msg = await ipc.rebaseOnto(p, target);
-      notify("info", msg || `Rebased onto ${target}`);
+      notify("info", msg || t("rebasedOntoToast", { target }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -419,7 +419,7 @@ export function Sidebar() {
     if (!ok) return;
     try {
       await ipc.deleteTag(p, tagName);
-      notify("success", `Deleted tag ${tagName}`);
+      notify("success", t("deletedTagToast", { name: tagName }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -439,7 +439,7 @@ export function Sidebar() {
     if (!ok) return;
     try {
       await ipc.dropStash(p, st.refName);
-      notify("success", `Dropped ${st.refName}`);
+      notify("success", t("droppedStashToast", { ref: st.refName }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -459,7 +459,7 @@ export function Sidebar() {
     if (!name?.trim()) return;
     try {
       await ipc.stashToBranch(p, name.trim(), st.refName);
-      notify("success", `Created branch ${name.trim()} from ${st.refName}`);
+      notify("success", t("createdBranchFromStash", { name: name.trim(), ref: st.refName }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -502,7 +502,7 @@ export function Sidebar() {
     if (!ok) return;
     try {
       await ipc.deinitSubmodule(p, sub.path, true);
-      notify("success", `Deinitialized ${sub.path}`);
+      notify("success", t("deinitializedSubmodule", { path: sub.path }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -529,14 +529,14 @@ export function Sidebar() {
           : m.sub.state === "modified" || m.sub.state === "uninitialized"
           ? "var(--warning)"
           : "var(--accent)";
-      return { badge: "SUBMODULE", badgeColor, title: m.sub.path };
+      return { badge: t("badgeSubmodule"), badgeColor, title: m.sub.path };
     }
     if (m.kind === "remote") {
-      return { badge: "REMOTE", badgeColor: "var(--purple)", title: m.remote.name };
+      return { badge: t("badgeRemote"), badgeColor: "var(--purple)", title: m.remote.name };
     }
     const r = m.refItem;
     return {
-      badge: r.kind === "tag" ? "TAG" : r.kind === "remote" ? "REMOTE" : r.isHead ? "HEAD" : "BRANCH",
+      badge: r.kind === "tag" ? t("badgeTag") : r.kind === "remote" ? t("badgeRemote") : r.isHead ? "HEAD" : t("badgeBranch"),
       badgeColor: r.kind === "tag" ? "var(--warning)" : r.kind === "remote" ? "var(--purple)" : "var(--accent)",
       title: r.name,
     };
@@ -747,7 +747,7 @@ export function Sidebar() {
           onSelect: async () => {
             try {
               await ipc.pushTag(p, defaultRemote, r.name);
-              notify("success", `Pushed tag ${r.name} → ${defaultRemote}`);
+              notify("success", t("pushedTagToast", { name: r.name, remote: defaultRemote }));
             } catch (err) {
               handleError(err);
             }
@@ -871,7 +871,7 @@ export function Sidebar() {
                 />
               ),
               accent: isTracked,
-              badge: isTracked ? "upstream" : undefined,
+              badge: isTracked ? t("badgeUpstream") : undefined,
               disabled: !!busyTask(),
               onSelect: () => {
                 const remoteUrl = rem.pushUrl || rem.fetchUrl || undefined;
@@ -1056,7 +1056,7 @@ export function Sidebar() {
     if (!p) return;
     try {
       const msg = await ipc.mergeBranch(p, r.name, false, false);
-      notify("info", msg || `Merged ${r.name}`);
+      notify("info", msg || t("mergedBranchToast", { name: r.name }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -1074,7 +1074,7 @@ export function Sidebar() {
       if (q && !name.toLowerCase().includes(q)) {
         setLocalSearchQuery("");
       }
-      notify("success", `Created & switched to ${name}`);
+      notify("success", t("createdSwitchedBranch", { name }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -1092,7 +1092,7 @@ export function Sidebar() {
       if (q && !name.toLowerCase().includes(q)) {
         setTagSearchQuery("");
       }
-      notify("success", `Tag ${name} created`);
+      notify("success", t("createdTagToast", { name }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -1105,7 +1105,7 @@ export function Sidebar() {
     try {
       await ipc.saveStash(p, newStashMsg()?.trim() || null, true, false);
       setNewStashMsg(null);
-      notify("success", "Stash saved");
+      notify("success", t("stashSaved"));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -1481,7 +1481,7 @@ export function Sidebar() {
                         setActiveView("history");
                       }}
                       onDblClick={() => void handleCheckout(r)}
-                      title={r.checkedOutIn ? `Checked out in: ${r.checkedOutIn}` : r.summary}
+                      title={r.checkedOutIn ? t("checkedOutInTooltip", { path: r.checkedOutIn }) : r.summary}
                     >
                       <GitBranch size={12} class="shrink-0 opacity-75" />
                       <span class="truncate flex-1">
@@ -1535,7 +1535,7 @@ export function Sidebar() {
                           </button>
                           <button
                             class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-                            title={`Merge ${r.name}`}
+                            title={t("mergeBranchTooltip", { name: r.name })}
                             onClick={(e) => {
                               e.stopPropagation();
                               void handleMerge(r);
@@ -1555,7 +1555,7 @@ export function Sidebar() {
                           </button>
                           <button
                             class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 text-[var(--danger)]"
-                            title="Delete branch"
+                            title={t("deleteBranch")}
                             onClick={(e) => {
                               e.stopPropagation();
                               void handleDeleteBranch(r, false);
@@ -1665,7 +1665,7 @@ export function Sidebar() {
                         openSidebarContextMenu({ kind: "ref", refItem: r, x: e.clientX, y: e.clientY }, e)
                       }
                       onDblClick={() => void handleCheckout(r)}
-                      title="Double-click to track & checkout"
+                      title={t("doubleClickTrackCheckout")}
                     >
                       <Globe size={12} class="shrink-0 opacity-65" />
                       <span class="truncate flex-1">
@@ -1872,7 +1872,7 @@ export function Sidebar() {
                   <div class="px-1 py-1">
                     <input
                       class="glass-input w-full !py-1 !px-2 text-[11.5px]"
-                      placeholder="Stash message (Enter)"
+                      placeholder={t("stashMessageInlinePlaceholder")}
                       autocomplete="off"
                       autocapitalize="off"
                       spellcheck={false}
@@ -1933,7 +1933,7 @@ export function Sidebar() {
                           await refreshAllActiveRepo();
                         }}
                       >
-                        Pop
+                        {t("stashPopShort")}
                       </button>
                       <button
                         class="hidden group-hover:inline rounded p-0.5 text-[var(--danger)] cursor-pointer"
@@ -2187,9 +2187,9 @@ export function Sidebar() {
                           openSidebarContextMenu({ kind: "remote", remote: rem, x: e.clientX, y: e.clientY }, e)
                         }
                         onClick={() => setRemotesModal({ mode: "manage" })}
-                        title={`${rem.name}\nFetch: ${rem.fetchUrl}${
+                        title={`${rem.name}\n${t("remoteFetchShort")}: ${rem.fetchUrl}${
                           rem.pushUrl && rem.pushUrl !== rem.fetchUrl
-                            ? `\nPush: ${rem.pushUrl}`
+                            ? `\n${t("remotePushShort")}: ${rem.pushUrl}`
                             : ""
                         }`}
                       >

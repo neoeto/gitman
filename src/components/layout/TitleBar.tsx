@@ -125,7 +125,7 @@ export function TitleBar() {
     const m = tabMenu();
     if (!m) return undefined;
     return {
-      badge: m.tab.isWorktree ? "WORKTREE" : "REPO",
+      badge: m.tab.isWorktree ? t("badgeWorktree") : t("badgeRepo"),
       badgeColor: m.tab.isWorktree ? "var(--purple)" : "var(--accent)",
       title: m.tab.label,
     };

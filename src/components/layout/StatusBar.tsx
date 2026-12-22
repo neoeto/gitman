@@ -29,10 +29,10 @@ export function StatusBar() {
     if (!p) return undefined;
     const branch = repoStatus()?.branch;
     if (branch) {
-      return { badge: "BRANCH", badgeColor: "var(--accent)", title: branch };
+      return { badge: t("badgeBranch"), badgeColor: "var(--accent)", title: branch };
     }
     const name = p.split(/[\\/]/).filter(Boolean).pop() || p;
-    return { badge: "REPO", badgeColor: "var(--accent)", title: name };
+    return { badge: t("badgeRepo"), badgeColor: "var(--accent)", title: name };
   };
 
   return (
@@ -133,9 +133,13 @@ export function StatusBar() {
             </span>
           </Show>
         </button>
-        <span class="flex items-center gap-1 capitalize">
+        <span class="flex items-center gap-1">
           <Sparkles size={10} style={{ color: prefs().glassMode === "liquid" ? "var(--accent)" : undefined }} />
-          {prefs().glassMode}
+          {prefs().glassMode === "liquid"
+            ? t("glassLiquid")
+            : prefs().glassMode === "frosted"
+            ? t("glassFrosted")
+            : t("glassSolid")}
         </span>
         <Show when={gitEnv()}>
           <span class="font-mono opacity-80">{gitEnv()?.version.replace("git version ", "git ")}</span>

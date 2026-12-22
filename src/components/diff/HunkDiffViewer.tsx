@@ -880,7 +880,7 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
         when={props.diff}
         fallback={
           <div class="flex flex-1 items-center justify-center text-[12.5px] text-[var(--text-muted)]">
-            Select a file to inspect diff
+            {t("diffSelectFile")}
           </div>
         }
       >
@@ -906,7 +906,7 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                     class="rounded px-1.5 py-0.5 text-[10px]"
                     style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
                   >
-                    Truncated (large file)
+                    {t("diffTruncatedBadge")}
                   </span>
                 </Show>
               </div>
@@ -958,7 +958,7 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
                   title={t("ignoreWhitespace")}
                 >
                   <Eye size={11} />
-                  <span>WS</span>
+                  <span>{t("ignoreWhitespaceShort")}</span>
                 </button>
                 <button
                   class="glass-btn !py-0.5 !px-2 text-[11px]"
@@ -1033,13 +1033,13 @@ export function HunkDiffViewer(props: HunkDiffViewerProps) {
               >
               <Show when={d().isBinary}>
                 <div class="p-6 text-center text-[var(--text-muted)]">
-                  Binary file changed (preview unavailable for non-text binary).
+                  {t("diffBinaryChanged")}
                 </div>
               </Show>
 
               <Show when={!d().isBinary && d().hunks.length === 0}>
                 <div class="p-6 text-center text-[var(--text-muted)]">
-                  No textual diff hunks (mode/whitespace/empty change).
+                  {t("diffNoTextHunks")}
                 </div>
               </Show>
 

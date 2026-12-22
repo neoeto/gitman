@@ -280,8 +280,8 @@ export function dismissToast(id: number) {
   setToasts((prev) => prev.filter((t) => t.id !== id));
 }
 
-export function t(key: I18nKey): string {
-  return tr(prefs().lang, key);
+export function t(key: I18nKey, params?: Record<string, string | number>): string {
+  return tr(prefs().lang, key, params);
 }
 
 export function activeTab(): TabEntry | undefined {
@@ -307,10 +307,8 @@ export function handleError(err: unknown) {
     const branchName = parsed.branch;
     notify(
       "warning",
-      prefs().lang === "zh-CN"
-        ? `分支 '${branchName}' 已在另一工作树检出`
-        : `Branch '${branchName}' is already checked out in another worktree`,
-      prefs().lang === "zh-CN" ? "一键跳转" : "Jump",
+      t("branchInUseWarning", { branch: branchName }),
+      t("jumpToWorktree"),
       () => {
         void openPathAsTab(targetPath, true);
       }
@@ -318,7 +316,7 @@ export function handleError(err: unknown) {
     return;
   }
   if (parsed.kind === "cancelled") {
-    notify("info", prefs().lang === "zh-CN" ? "操作已取消" : "Operation cancelled");
+    notify("info", t("operationCancelled"));
     return;
   }
   notify("error", parsed.message);

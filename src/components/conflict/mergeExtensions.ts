@@ -26,6 +26,7 @@ import {
   mergeInlineDiffRanges,
   type InlineDiffRange,
 } from "@/lib/wordDiff";
+import { t } from "@/stores/appStore";
 
 export { createAdaptiveSyntaxHighlighting };
 
@@ -411,7 +412,7 @@ function getRegionVisual(
         bgActive: "var(--conflict-bg-active)",
         border: "var(--conflict-border)",
         intraline: "var(--intraline-conflict)",
-        label: "conflict",
+        label: t("conflictLabel"),
       };
     }
     if (region.kind === "ours-only") {
@@ -575,7 +576,7 @@ function buildDecorations(
       const widgetSide = r.startLine >= doc.lines ? 1 : -1;
       const label =
         side === "center" && r.kind === "conflict" && r.status === "unresolved"
-          ? "◀ conflict ▶"
+          ? t("conflictEmptyBarLabel")
           : undefined;
       items.push({
         from: pos,

@@ -54,7 +54,7 @@ export function AddWorktreeModal() {
         null,
         mode() === "detach"
       );
-      notify("success", "Worktree created");
+      notify("success", t("wtCreated"));
       setAddWtModalOpen(false);
       await refreshWorktrees(p);
       if (openAfter()) {
@@ -85,22 +85,22 @@ export function AddWorktreeModal() {
 
           <div class="flex gap-1 rounded-xl p-1" style={{ background: "var(--glass-bg-subtle)" }}>
             <button class={`glass-pill-tab flex-1 justify-center text-[12px] ${mode() === "new" ? "active" : ""}`} onClick={() => setMode("new")}>
-              New Branch
+              {t("wtModeNewBranch")}
             </button>
             <button class={`glass-pill-tab flex-1 justify-center text-[12px] ${mode() === "existing" ? "active" : ""}`} onClick={() => setMode("existing")}>
-              Existing
+              {t("wtModeExisting")}
             </button>
             <button class={`glass-pill-tab flex-1 justify-center text-[12px] ${mode() === "detach" ? "active" : ""}`} onClick={() => setMode("detach")}>
-              Detached
+              {t("wtModeDetached")}
             </button>
           </div>
 
           <Show when={mode() === "new"}>
             <div>
-              <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">New Branch Name</label>
+              <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">{t("wtNewBranchName")}</label>
               <input
                 class="glass-input w-full"
-                placeholder="feat/my-feature"
+                placeholder={t("newBranchNamePlaceholder")}
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck={false}
@@ -116,15 +116,15 @@ export function AddWorktreeModal() {
 
           <Show when={mode() === "existing"}>
             <div>
-              <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">Branch</label>
+              <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">{t("wtBranchLabel")}</label>
               <GlassSelect
                 class="w-full"
-                placeholder="Select branch..."
+                placeholder={t("wtSelectBranchPlaceholder")}
                 value={branch()}
                 options={localBranches().map((b) => ({
                   value: b.name,
                   label: b.name,
-                  hint: b.checkedOutIn ? "in use" : undefined,
+                  hint: b.checkedOutIn ? t("wtBranchInUse") : undefined,
                 }))}
                 onChange={(val) => {
                   setBranch(val);
@@ -135,11 +135,11 @@ export function AddWorktreeModal() {
           </Show>
 
           <div>
-            <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">Worktree Directory</label>
+            <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">{t("wtDirectoryLabel")}</label>
             <div class="flex gap-1.5">
               <input
                 class="glass-input flex-1 font-mono text-[11.5px]"
-                placeholder="/path/to/worktree"
+                placeholder={t("wtDirectoryPlaceholder")}
                 autocomplete="off"
                 autocapitalize="off"
                 spellcheck={false}
@@ -148,14 +148,14 @@ export function AddWorktreeModal() {
                 onInput={(e) => setTargetPath(e.currentTarget.value)}
               />
               <button class="glass-btn !px-2.5 text-[11.5px]" onClick={() => void pickDir()}>
-                Browse
+                {t("browse")}
               </button>
             </div>
           </div>
 
           <label class="flex items-center gap-2 text-[12px] cursor-pointer">
             <input type="checkbox" checked={openAfter()} onChange={(e) => setOpenAfter(e.currentTarget.checked)} />
-            Open in new tab immediately
+            {t("wtOpenAfterCreate")}
           </label>
 
           <div class="flex justify-end gap-2 pt-2 border-t" style={{ "border-color": "var(--divider)" }}>
@@ -163,7 +163,7 @@ export function AddWorktreeModal() {
               {t("cancel")}
             </button>
             <button class="glass-btn glass-btn-primary" disabled={submitting() || !targetPath().trim()} onClick={() => void submit()}>
-              {submitting() ? "Creating..." : t("confirm")}
+              {submitting() ? t("wtCreating") : t("confirm")}
             </button>
           </div>
         </div>

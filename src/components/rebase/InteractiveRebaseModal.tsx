@@ -189,7 +189,7 @@ export function InteractiveRebaseModal() {
     setRunning(true);
     try {
       const msg = await ipc.executeInteractiveRebase(p, onto, steps());
-      notify("info", msg || "Interactive rebase completed");
+      notify("info", msg || t("rebaseCompleted"));
       setRebaseModalOnto(null);
       await refreshAllActiveRepo();
     } catch (err) {
@@ -214,7 +214,7 @@ export function InteractiveRebaseModal() {
               <div class="flex min-w-0 items-center gap-2">
                 <Layers size={16} class="shrink-0" style={{ color: "var(--purple)" }} />
                 <h3 class="truncate text-[14.5px] font-semibold">
-                  {t("interactiveRebase")} onto{" "}
+                  {t("interactiveRebaseOnto")}{" "}
                   <span class="font-mono text-[var(--accent)]">
                     {rebaseModalOnto()?.slice(0, 12)}
                   </span>
@@ -249,7 +249,7 @@ export function InteractiveRebaseModal() {
                         class="rounded-full px-2 py-0.5 font-semibold"
                         style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
                       >
-                        {summaryCounts().reword} reword
+                        {t("rebaseCountReword", { count: summaryCounts().reword })}
                       </span>
                     </Show>
                     <Show when={summaryCounts().squash > 0}>
@@ -257,7 +257,7 @@ export function InteractiveRebaseModal() {
                         class="rounded-full px-2 py-0.5 font-semibold"
                         style={{ background: "var(--purple-soft)", color: "var(--purple)" }}
                       >
-                        {summaryCounts().squash} squash/fixup
+                        {t("rebaseCountSquash", { count: summaryCounts().squash })}
                       </span>
                     </Show>
                     <Show when={summaryCounts().edit > 0}>
@@ -265,7 +265,7 @@ export function InteractiveRebaseModal() {
                         class="rounded-full px-2 py-0.5 font-semibold"
                         style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
                       >
-                        {summaryCounts().edit} edit
+                        {t("rebaseCountEdit", { count: summaryCounts().edit })}
                       </span>
                     </Show>
                     <Show when={summaryCounts().drop > 0}>
@@ -273,7 +273,7 @@ export function InteractiveRebaseModal() {
                         class="rounded-full px-2 py-0.5 font-semibold"
                         style={{ background: "var(--danger-soft)", color: "var(--danger)" }}
                       >
-                        {summaryCounts().drop} drop
+                        {t("rebaseCountDrop", { count: summaryCounts().drop })}
                       </span>
                     </Show>
                   </div>

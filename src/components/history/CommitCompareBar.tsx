@@ -31,7 +31,8 @@ interface RevOption {
 }
 
 interface RevPickerProps {
-  badge: "BASE" | "TARGET";
+  kind: "base" | "target";
+  badge: string;
   value: string;
   placeholder: string;
   onChange: (val: string) => void;
@@ -62,7 +63,7 @@ function RevPicker(props: RevPickerProps) {
     const list: RevOption[] = [];
 
     if (!q || "head".includes(q)) {
-      list.push({ value: "HEAD", label: "HEAD", sublabel: "Current HEAD", group: "head" });
+      list.push({ value: "HEAD", label: "HEAD", sublabel: t("compareCurrentHead"), group: "head" });
     }
 
     const allRefs = refs();
@@ -123,7 +124,7 @@ function RevPicker(props: RevPickerProps) {
     return list.slice(0, 40);
   });
 
-  const isBase = () => props.badge === "BASE";
+  const isBase = () => props.kind === "base";
 
   return (
     <div ref={rootRef} class="relative flex min-w-0 flex-1 items-center">
@@ -138,7 +139,7 @@ function RevPicker(props: RevPickerProps) {
       </span>
       <input
         class={`glass-input w-full !py-1 text-[11.5px] font-mono ${
-          isBase() ? "!pl-12" : "!pl-16"
+          props.badge.length <= 4 ? "!pl-12" : "!pl-16"
         }`}
         placeholder={props.placeholder}
         autocomplete="off"
@@ -256,7 +257,8 @@ export function CommitCompareBar(props: CommitCompareBarProps) {
         </div>
 
         <RevPicker
-          badge="BASE"
+          kind="base"
+          badge={t("badgeBase")}
           value={props.baseRev}
           placeholder={t("compareBasePlaceholder")}
           onChange={props.onBaseChange}
@@ -275,7 +277,8 @@ export function CommitCompareBar(props: CommitCompareBarProps) {
         </button>
 
         <RevPicker
-          badge="TARGET"
+          kind="target"
+          badge={t("badgeTarget")}
           value={props.targetRev}
           placeholder={t("compareTargetPlaceholder")}
           onChange={props.onTargetChange}

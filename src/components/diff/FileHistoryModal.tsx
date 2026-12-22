@@ -455,7 +455,7 @@ export function FileHistoryModal() {
                                       class="shrink-0 rounded px-1 py-[0.5px] font-mono text-[9px] font-bold"
                                       style={{ background: "var(--purple)", color: "#fff" }}
                                     >
-                                      BASE
+                                      {t("badgeBase")}
                                     </span>
                                   </Show>
                                   <Show when={isTarget()}>
@@ -463,7 +463,7 @@ export function FileHistoryModal() {
                                       class="shrink-0 rounded px-1 py-[0.5px] font-mono text-[9px] font-bold"
                                       style={{ background: "var(--accent)", color: "#fff" }}
                                     >
-                                      TARGET
+                                      {t("badgeTarget")}
                                     </span>
                                   </Show>
                                   <span class="truncate font-medium text-[var(--text-primary)]">
@@ -531,7 +531,7 @@ export function FileHistoryModal() {
                               title={t("copyHash")}
                               onClick={() => {
                                 void navigator.clipboard.writeText(cur().oid);
-                                notify("info", `Copied ${cur().shortOid}`);
+                                notify("info", `${t("copiedToClipboard")} ${cur().shortOid}`);
                               }}
                             >
                               <Copy size={11} />

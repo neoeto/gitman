@@ -821,7 +821,7 @@ export function FilesView() {
     const m = fileMenu();
     if (!m) return undefined;
     return {
-      badge: m.entry.tracked ? "FILE" : "UNTRACKED",
+      badge: m.entry.tracked ? t("badgeFile") : t("filesUntracked"),
       badgeColor: m.entry.tracked ? "var(--accent)" : "var(--warning)",
       title: m.entry.path,
     };

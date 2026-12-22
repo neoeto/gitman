@@ -39,7 +39,7 @@ export function ApplyPatchModal(props: ApplyPatchModalProps) {
     const sel = await open({
       multiple: false,
       directory: false,
-      filters: [{ name: "Patch / Diff", extensions: ["patch", "diff"] }],
+      filters: [{ name: t("patchFilterName"), extensions: ["patch", "diff"] }],
     });
     if (typeof sel === "string") {
       setPatchPath(sel);
@@ -95,7 +95,7 @@ export function ApplyPatchModal(props: ApplyPatchModalProps) {
               <div class="flex gap-1.5">
                 <input
                   class="glass-input flex-1 font-mono text-[12px]"
-                  placeholder="/path/to/changes.patch"
+                  placeholder={t("applyPatchFilePlaceholder")}
                   disabled={running()}
                   autocomplete="off"
                   autocapitalize="off"

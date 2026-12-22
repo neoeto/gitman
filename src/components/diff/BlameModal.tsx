@@ -105,7 +105,7 @@ export function BlameModal() {
             </div>
             <div class="flex-1 overflow-auto font-mono select-text" style={{ "font-size": `${prefs().fontSize}px` }}>
               <Show when={loading()}>
-                <div class="p-8 text-center text-[var(--text-muted)]">Loading blame annotations...</div>
+                <div class="p-8 text-center text-[var(--text-muted)]">{t("blameLoading")}</div>
               </Show>
               <Show when={!loading()}>
                 <table class="w-full border-collapse">

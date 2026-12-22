@@ -28,6 +28,28 @@ import {
 } from "@codemirror/view";
 import { loadLanguageExtension } from "@/lib/langLoader";
 import { createAdaptiveSyntaxHighlighting } from "@/lib/syntaxHighlight";
+import { prefs } from "@/stores/appStore";
+
+function createEditorPhrases(lang: "zh-CN" | "en-US"): Extension {
+  if (lang === "zh-CN") {
+    return EditorState.phrases.of({
+      Find: "查找",
+      Replace: "替换",
+      next: "下一个",
+      previous: "上一个",
+      all: "全部",
+      "match case": "区分大小写",
+      "by word": "全字匹配",
+      regexp: "正则表达式",
+      replace: "替换",
+      "replace all": "全部替换",
+      close: "关闭",
+      "Go to line": "跳转到行",
+      go: "跳转",
+    });
+  }
+  return [];
+}
 
 export interface EditorCursorInfo {
   line: number;
@@ -238,6 +260,7 @@ export function FileCodeEditor(props: FileCodeEditorProps) {
   const themeCompartment = new Compartment();
   const languageCompartment = new Compartment();
   const wrapCompartment = new Compartment();
+  const phrasesCompartment = new Compartment();
 
   const emitHistoryState = (state: EditorState) => {
     props.onHistoryChange?.({
@@ -285,6 +308,7 @@ export function FileCodeEditor(props: FileCodeEditorProps) {
       keymap.of([indentWithTab, ...searchKeymap, ...defaultKeymap, ...historyKeymap]),
       themeCompartment.of(createFileEditorTheme(props.fontSize)),
       wrapCompartment.of(props.wordWrap ? EditorView.lineWrapping : []),
+      phrasesCompartment.of(createEditorPhrases(prefs().lang)),
       languageCompartment.of([]),
       createAdaptiveSyntaxHighlighting(),
       EditorView.contentAttributes.of({
@@ -383,6 +407,19 @@ export function FileCodeEditor(props: FileCodeEditorProps) {
       (path) => {
         if (!view) return;
         loadLangIntoEditor(path);
+      },
+      { defer: true }
+    )
+  );
+
+  createEffect(
+    on(
+      () => prefs().lang,
+      (lang) => {
+        if (!view) return;
+        view.dispatch({
+          effects: phrasesCompartment.reconfigure(createEditorPhrases(lang)),
+        });
       },
       { defer: true }
     )

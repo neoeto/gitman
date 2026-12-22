@@ -29,7 +29,7 @@ export function ReflogView() {
         <div>
           <h2 class="text-[15px] font-semibold">{t("reflog")}</h2>
           <p class="text-[12px] text-[var(--text-muted)]">
-            Recover lost commits, undone rebases, or accidental resets directly from HEAD reflog.
+            {t("reflogSubtitle")}
           </p>
         </div>
         <button class="glass-btn !py-1 !px-2.5 text-[12px]" onClick={() => void loadReflog()}>
@@ -74,7 +74,7 @@ export function ReflogView() {
                     if (!name?.trim()) return;
                     try {
                       await ipc.createBranch(p, name.trim(), entry.oid, true);
-                      notify("success", `Recovered into ${name.trim()}`);
+                      notify("success", t("reflogRecovered", { name: name.trim() }));
                       await refreshAllActiveRepo();
                     } catch (err) {
                       handleError(err);
@@ -82,7 +82,7 @@ export function ReflogView() {
                   }}
                 >
                   <GitBranch size={10} />
-                  <span>Branch</span>
+                  <span>{t("reflogBranchBtn")}</span>
                 </button>
                 <button
                   class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[10.5px]"
@@ -97,7 +97,7 @@ export function ReflogView() {
                     if (!mode) return;
                     try {
                       await ipc.resetTo(p, entry.oid, mode);
-                      notify("success", `Reset (${mode}) to ${entry.shortOid}`);
+                      notify("success", t("resetDoneToast", { mode, oid: entry.shortOid }));
                       await refreshAllActiveRepo();
                     } catch (err) {
                       handleError(err);

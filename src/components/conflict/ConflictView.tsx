@@ -1858,7 +1858,7 @@ export function ConflictView() {
                       title={t("ignoreWhitespace")}
                     >
                       <Eye size={11} />
-                      <span>WS</span>
+                      <span>{t("ignoreWhitespaceShort")}</span>
                     </button>
                   </Show>
 
@@ -2002,13 +2002,13 @@ export function ConflictView() {
                   </div>
                   <div class="flex flex-wrap items-center justify-center gap-2 text-[12px]">
                     <span class="rounded-lg border px-3 py-1.5" style={{ "border-color": "var(--divider)" }}>
-                      {t("yoursLocal")} ({c().oursLabel}): {c().hasOurs ? "✓" : "deleted"}
+                      {t("yoursLocal")} ({c().oursLabel}): {c().hasOurs ? "✓" : t("conflictDeletedBadge")}
                     </span>
                     <span class="rounded-lg border px-3 py-1.5" style={{ "border-color": "var(--divider)" }}>
                       {t("baseAncestor")}: {c().hasBase ? "✓" : "—"}
                     </span>
                     <span class="rounded-lg border px-3 py-1.5" style={{ "border-color": "var(--divider)" }}>
-                      {t("theirsIncoming")} ({c().theirsLabel}): {c().hasTheirs ? "✓" : "deleted"}
+                      {t("theirsIncoming")} ({c().theirsLabel}): {c().hasTheirs ? "✓" : t("conflictDeletedBadge")}
                     </span>
                   </div>
                   <div class="flex items-center gap-2">
@@ -2186,7 +2186,7 @@ export function ConflictView() {
                             class="glass-btn !py-0.5 !px-2 text-[11px]"
                             onClick={() => useWholeSide("ours")}
                           >
-                            {t("keepFile")} (Yours)
+                            {t("keepFile")} ({t("conflictLegendOurs")})
                           </button>
                         </Show>
                         <Show when={c().hasTheirs}>
@@ -2194,7 +2194,7 @@ export function ConflictView() {
                             class="glass-btn !py-0.5 !px-2 text-[11px]"
                             onClick={() => useWholeSide("theirs")}
                           >
-                            {t("keepFile")} (Theirs)
+                            {t("keepFile")} ({t("conflictLegendTheirs")})
                           </button>
                         </Show>
                         <button

@@ -452,7 +452,7 @@ export function ScanReposModal() {
                                   color: "var(--purple)",
                                 }}
                               >
-                                Worktree
+                                {t("badgeWorktree")}
                               </span>
                             </Show>
                           </div>

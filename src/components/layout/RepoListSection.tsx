@@ -579,10 +579,10 @@ export function RepoListSection(props: RepoListSectionProps) {
     const m = ctxMenu();
     if (!m) return undefined;
     if (m.kind === "repo") {
-      return { badge: "REPO", title: m.repo.name };
+      return { badge: t("badgeRepo"), title: m.repo.name };
     }
     return {
-      badge: "GROUP",
+      badge: t("badgeGroup"),
       badgeColor: resolveGroupColor(m.group.color) ?? "var(--accent)",
       title: m.group.name,
     };

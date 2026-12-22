@@ -796,7 +796,7 @@ export function ChangesView() {
         <Show when={!p.staged && !p.entry.conflicted}>
           <button
             class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-            title="Stage"
+            title={t("stageFile")}
             onClick={async (e) => {
               e.stopPropagation();
               const rp = activeRepoPath();
@@ -821,7 +821,7 @@ export function ChangesView() {
         <Show when={p.staged}>
           <button
             class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-            title="Unstage"
+            title={t("unstageFile")}
             onClick={async (e) => {
               e.stopPropagation();
               const rp = activeRepoPath();
@@ -1357,7 +1357,7 @@ export function ChangesView() {
             onClick={() => void handleCommit()}
             ref={attachSheen}
           >
-            {t("commit")} {amend() ? "(Amend)" : ""}
+            {amend() ? t("commitAmendBtn") : t("commit")}
           </button>
         </div>
       </div>

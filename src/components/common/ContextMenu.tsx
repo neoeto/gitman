@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Check, ChevronRight, Search, X } from "lucide-solid";
+import { t } from "@/stores/appStore";
 
 export type ContextMenuEntry =
   | { kind: "separator" }
@@ -422,7 +423,7 @@ export function ContextMenu(props: ContextMenuProps) {
                       class={`glass-input w-full !py-1 !pl-6 text-[11.5px] ${
                         subSearch() ? "!pr-6" : "!pr-2"
                       }`}
-                      placeholder={sub().searchPlaceholder ?? "Search..."}
+                      placeholder={sub().searchPlaceholder ?? t("contextSearchPlaceholder")}
                       autocomplete="off"
                       autocapitalize="off"
                       spellcheck={false}
@@ -469,7 +470,7 @@ export function ContextMenu(props: ContextMenuProps) {
                     when={hasSubMatches()}
                     fallback={
                       <div class="px-2 py-3 text-center text-[11px] text-[var(--text-muted)]">
-                        {sub().emptyText ?? "No matches"}
+                        {sub().emptyText ?? t("contextNoMatches")}
                       </div>
                     }
                   >

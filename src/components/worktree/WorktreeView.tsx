@@ -32,7 +32,7 @@ export function WorktreeView() {
     if (!p) return;
     try {
       const msg = await ipc.pruneWorktrees(p);
-      notify("success", msg || "Pruned stale worktree metadata");
+      notify("success", msg || t("wtPruned"));
       await refreshWorktrees(p);
     } catch (err) {
       handleError(err);
@@ -44,7 +44,7 @@ export function WorktreeView() {
     if (!p) return;
     try {
       const msg = await ipc.repairWorktrees(p, []);
-      notify("success", msg || "Worktree references repaired");
+      notify("success", msg || t("wtRepaired"));
       await refreshWorktrees(p);
     } catch (err) {
       handleError(err);
@@ -57,7 +57,7 @@ export function WorktreeView() {
     try {
       if (wt.locked) {
         await ipc.unlockWorktree(p, wt.path);
-        notify("success", "Worktree unlocked");
+        notify("success", t("wtUnlocked"));
       } else {
         const reason = await promptDialog({
           title: t("lockWorktreeTitle"),
@@ -70,7 +70,7 @@ export function WorktreeView() {
         });
         if (reason === null) return;
         await ipc.lockWorktree(p, wt.path, reason || null);
-        notify("success", "Worktree locked");
+        notify("success", t("wtLocked"));
       }
       await refreshWorktrees(p);
     } catch (err) {
@@ -86,7 +86,7 @@ export function WorktreeView() {
     const base = wt.path.split(/[\\/]/).filter(Boolean).pop() || "worktree";
     try {
       await ipc.moveWorktree(p, wt.path, `${dest}/${base}`);
-      notify("success", "Worktree moved");
+      notify("success", t("wtMoved"));
       await refreshWorktrees(p);
     } catch (err) {
       handleError(err);
@@ -108,7 +108,7 @@ export function WorktreeView() {
     if (!ok) return;
     try {
       await ipc.removeWorktree(p, wt.path, force);
-      notify("success", "Worktree removed");
+      notify("success", t("wtRemoved"));
       await refreshWorktrees(p);
     } catch (err) {
       handleError(err);
@@ -124,7 +124,7 @@ export function WorktreeView() {
             {t("worktrees")} ({worktrees().length})
           </h2>
           <p class="text-[12px] text-[var(--text-muted)]">
-            Shared object database & refs with independent HEAD/index locks per worktree.
+            {t("wtSubtitle")}
           </p>
         </div>
 
@@ -160,17 +160,17 @@ export function WorktreeView() {
                       <span class="font-semibold text-[13.5px] truncate">{label}</span>
                       <Show when={wt.isMain}>
                         <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ background: "var(--accent-soft)", color: "var(--accent)" }}>
-                          MAIN
+                          {t("wtBadgeMain")}
                         </span>
                       </Show>
                       <Show when={wt.locked}>
                         <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold flex items-center gap-1" style={{ background: "var(--warning-soft)", color: "var(--warning)" }}>
-                          <Lock size={10} /> LOCKED
+                          <Lock size={10} /> {t("wtBadgeLocked")}
                         </span>
                       </Show>
                       <Show when={wt.prunable || !wt.exists}>
                         <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold flex items-center gap-1" style={{ background: "var(--danger-soft)", color: "var(--danger)" }}>
-                          <AlertTriangle size={10} /> PRUNABLE
+                          <AlertTriangle size={10} /> {t("wtBadgePrunable")}
                         </span>
                       </Show>
                     </div>
@@ -182,23 +182,23 @@ export function WorktreeView() {
 
                 <div class="flex flex-wrap items-center gap-2 text-[11.5px]">
                   <span class="rounded-md px-2 py-0.5 font-mono" style={{ background: "var(--purple-soft)", color: "var(--purple)" }}>
-                    {wt.branch || (wt.detached ? "DETACHED" : "BARE")}
+                    {wt.branch || (wt.detached ? t("wtDetached") : t("wtBare"))}
                   </span>
                   <span class="font-mono text-[var(--text-muted)]">{wt.headOid.slice(0, 8)}</span>
                   <Show when={wt.dirtyCount > 0}>
                     <span class="rounded-md px-1.5 py-0.5 text-[10.5px]" style={{ background: "var(--warning-soft)", color: "var(--warning)" }}>
-                      {wt.dirtyCount} dirty
+                      {t("wtDirtyCount", { count: wt.dirtyCount })}
                     </span>
                   </Show>
                   <Show when={wt.conflictCount > 0}>
                     <span class="rounded-md px-1.5 py-0.5 text-[10.5px]" style={{ background: "var(--danger-soft)", color: "var(--danger)" }}>
-                      {wt.conflictCount} conflicts
+                      {t("wtConflictCount", { count: wt.conflictCount })}
                     </span>
                   </Show>
                 </div>
 
                 <Show when={wt.lockReason}>
-                  <div class="text-[11px] italic text-[var(--text-muted)]">Lock reason: {wt.lockReason}</div>
+                  <div class="text-[11px] italic text-[var(--text-muted)]">{t("wtLockReason", { reason: wt.lockReason! })}</div>
                 </Show>
 
                 <div class="mt-1 flex items-center gap-1.5 pt-2 border-t" style={{ "border-color": "var(--divider)" }}>

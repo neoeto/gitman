@@ -60,7 +60,19 @@ export function OverviewRuler(props: OverviewRulerProps) {
                 "z-index": isActive() ? 10 : r.kind === "conflict" ? 5 : 2,
               }}
               onClick={() => props.onJump(r.id)}
-              title={`${r.kind === "conflict" ? t("conflictLabel") : r.kind} (L${r.startLine + 1})`}
+              title={t("overviewRulerLine", {
+                kind:
+                  r.kind === "conflict"
+                    ? t("conflictLabel")
+                    : r.kind === "ours-only"
+                    ? t("regionOursOnly")
+                    : r.kind === "theirs-only"
+                    ? t("regionTheirsOnly")
+                    : r.kind === "both-same"
+                    ? t("regionBothSame")
+                    : r.kind,
+                line: r.startLine + 1,
+              })}
             />
           );
         }}

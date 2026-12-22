@@ -24,10 +24,10 @@ import {
 import { resetAllLayout } from "@/stores/layoutStore";
 
 export function SettingsModal() {
-  const glassOptions: { id: GlassMode; label: () => string; desc: string }[] = [
-    { id: "liquid", label: () => t("glassLiquid"), desc: "Native vibrancy + specular rim + lens refraction" },
-    { id: "frosted", label: () => t("glassFrosted"), desc: "Native vibrancy + clean blur (balanced GPU)" },
-    { id: "solid", label: () => t("glassSolid"), desc: "Opaque flat theme (zero blur overhead)" },
+  const glassOptions: { id: GlassMode; label: () => string; desc: () => string }[] = [
+    { id: "liquid", label: () => t("glassLiquid"), desc: () => t("glassLiquidDesc") },
+    { id: "frosted", label: () => t("glassFrosted"), desc: () => t("glassFrostedDesc") },
+    { id: "solid", label: () => t("glassSolid"), desc: () => t("glassSolidDesc") },
   ];
 
   const themeOptions: { id: ThemeMode; label: () => string }[] = [
@@ -42,7 +42,7 @@ export function SettingsModal() {
       directory: false,
       filters: [
         {
-          name: "Images",
+          name: t("imagesFilterName"),
           extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"],
         },
       ],
@@ -343,7 +343,7 @@ export function SettingsModal() {
                     onClick={() => void updatePrefs({ glassMode: opt.id })}
                   >
                     <div class="text-[12px] font-semibold">{opt.label()}</div>
-                    <div class="mt-0.5 text-[10px] text-[var(--text-muted)] leading-snug">{opt.desc}</div>
+                    <div class="mt-0.5 text-[10px] text-[var(--text-muted)] leading-snug">{opt.desc()}</div>
                   </button>
                 ))}
               </div>
@@ -382,7 +382,7 @@ export function SettingsModal() {
             {/* Font size, Word Diff & Fetch prune */}
             <div class="flex flex-wrap items-center justify-between gap-4">
               <label class="flex items-center gap-2 text-[12px]">
-                <span class="text-[var(--text-secondary)]">Code Font Size:</span>
+                <span class="text-[var(--text-secondary)]">{t("codeFontSize")}</span>
                 <input
                   type="number"
                   min={10}
@@ -406,7 +406,7 @@ export function SettingsModal() {
                   checked={prefs().fetchPrune}
                   onChange={(e) => void updatePrefs({ fetchPrune: e.currentTarget.checked })}
                 />
-                Fetch with --prune
+                {t("fetchPrune")}
               </label>
             </div>
 
@@ -433,14 +433,14 @@ export function SettingsModal() {
 
             {/* Git Executable */}
             <div class="border-t pt-3" style={{ "border-color": "var(--divider)" }}>
-              <div class="mb-1 text-[12px] font-semibold text-[var(--text-secondary)]">Git Executable</div>
+              <div class="mb-1 text-[12px] font-semibold text-[var(--text-secondary)]">{t("gitExecutable")}</div>
               <div class="font-mono text-[11px] text-[var(--text-muted)] mb-1.5">
-                {gitEnv() ? `${gitEnv()?.gitPath} (${gitEnv()?.version})` : "Not detected"}
+                {gitEnv() ? `${gitEnv()?.gitPath} (${gitEnv()?.version})` : t("gitNotDetected")}
               </div>
               <div class="flex gap-1.5">
                 <input
                   class="glass-input flex-1 font-mono text-[11.5px]"
-                  placeholder="Custom git path (optional)"
+                  placeholder={t("customGitPathPlaceholder")}
                   autocomplete="off"
                   autocapitalize="off"
                   spellcheck={false}
@@ -451,7 +451,7 @@ export function SettingsModal() {
                     try {
                       const info = await ipc.setCustomGitPath(v);
                       setGitEnv(info);
-                      notify("success", `Using ${info.version}`);
+                      notify("success", t("gitUsingVersion", { version: info.version }));
                     } catch (err) {
                       handleError(err);
                     }

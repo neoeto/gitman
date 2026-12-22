@@ -26,13 +26,48 @@ import {
 export function OperationBanner() {
   const [bisectBusy, setBisectBusy] = createSignal(false);
 
+  const opKindLabel = (kind: string) => {
+    switch (kind) {
+      case "merge":
+        return t("opKindMerge");
+      case "rebase":
+        return t("opKindRebase");
+      case "cherry-pick":
+        return t("opKindCherryPick");
+      case "revert":
+        return t("opKindRevert");
+      case "bisect":
+        return t("opKindBisect");
+      default:
+        return t("conflictLabel");
+    }
+  };
+
+  const opActionLabel = (action: "continue" | "skip" | "abort") => {
+    switch (action) {
+      case "continue":
+        return t("opActionContinue");
+      case "skip":
+        return t("opActionSkip");
+      case "abort":
+        return t("opActionAbort");
+    }
+  };
+
   const runAction = async (action: "continue" | "skip" | "abort") => {
     const p = activeRepoPath();
     const kind = opState().kind;
     if (!p || kind === "none" || kind === "bisect") return;
     try {
       const msg = await ipc.runOperationAction(p, kind, action);
-      notify("info", msg || `${kind} ${action} done`);
+      notify(
+        "info",
+        msg ||
+          t("opActionDoneToast", {
+            kind: opKindLabel(kind),
+            action: opActionLabel(action),
+          })
+      );
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -86,7 +121,7 @@ export function OperationBanner() {
                 class="font-semibold uppercase tracking-wide text-[11.5px]"
                 style={{ color: "var(--warning)" }}
               >
-                {opState().kind !== "none" ? opState().kind : "CONFLICT"}
+                {opState().kind !== "none" ? opKindLabel(opState().kind) : t("conflictLabel")}
               </span>
               <Show when={opState().step && opState().totalSteps}>
                 <span class="font-mono text-[11px] opacity-80">
@@ -151,7 +186,7 @@ export function OperationBanner() {
               class="font-semibold uppercase tracking-wide text-[11px]"
               style={{ color: bisectState().culpritOid ? "var(--danger)" : "var(--purple)" }}
             >
-              BISECT
+              {t("badgeBisect")}
             </span>
 
             <Show

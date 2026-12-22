@@ -136,7 +136,7 @@ export function StashPreviewModal() {
     setBusy(true);
     try {
       await ipc.applyStash(p, st.refName, pop);
-      notify("success", `${pop ? "Popped" : "Applied"} ${st.refName}`);
+      notify("success", pop ? t("stashPoppedToast", { ref: st.refName }) : t("stashAppliedToast", { ref: st.refName }));
       setStashPreviewTarget(null);
       await refreshAllActiveRepo();
     } catch (err) {
@@ -161,7 +161,7 @@ export function StashPreviewModal() {
     setBusy(true);
     try {
       await ipc.stashToBranch(p, name.trim(), st.refName);
-      notify("success", `Created branch ${name.trim()} from ${st.refName}`);
+      notify("success", t("createdBranchFromStash", { name: name.trim(), ref: st.refName }));
       setStashPreviewTarget(null);
       await refreshAllActiveRepo();
     } catch (err) {
@@ -186,7 +186,7 @@ export function StashPreviewModal() {
     setBusy(true);
     try {
       await ipc.dropStash(p, st.refName);
-      notify("success", `Dropped ${st.refName}`);
+      notify("success", t("droppedStashToast", { ref: st.refName }));
       setStashPreviewTarget(null);
       await refreshAllActiveRepo();
     } catch (err) {
@@ -244,7 +244,7 @@ export function StashPreviewModal() {
                     onClick={() => void handleApply(true)}
                   >
                     <Play size={11} />
-                    <span>Pop</span>
+                    <span>{t("stashPopShort")}</span>
                   </button>
                   <button
                     type="button"
@@ -253,7 +253,7 @@ export function StashPreviewModal() {
                     onClick={() => void handleApply(false)}
                   >
                     <Check size={11} />
-                    <span>Apply</span>
+                    <span>{t("stashApplyShort")}</span>
                   </button>
                   <button
                     type="button"
@@ -262,7 +262,7 @@ export function StashPreviewModal() {
                     onClick={() => void handleToBranch()}
                   >
                     <GitBranch size={11} />
-                    <span>Branch</span>
+                    <span>{t("stashBranchShort")}</span>
                   </button>
                   <button
                     type="button"
@@ -271,7 +271,7 @@ export function StashPreviewModal() {
                     onClick={() => void handleDrop()}
                   >
                     <Trash2 size={11} />
-                    <span>Drop</span>
+                    <span>{t("stashDropShort")}</span>
                   </button>
                   <button
                     type="button"

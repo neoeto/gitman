@@ -409,7 +409,7 @@ export function RemoteManagerModal() {
                                     color: "var(--accent)",
                                   }}
                                 >
-                                  default
+                                  {t("badgeDefault")}
                                 </span>
                               </Show>
                             </div>
@@ -454,7 +454,7 @@ export function RemoteManagerModal() {
                           <div class="space-y-1 text-[11.5px]">
                             <div class="flex items-center gap-2 min-w-0">
                               <span class="w-10 shrink-0 text-[10.5px] uppercase opacity-55">
-                                Fetch
+                                {t("remoteFetchShort")}
                               </span>
                               <span
                                 class="truncate font-mono text-[var(--text-secondary)] select-all"
@@ -466,7 +466,7 @@ export function RemoteManagerModal() {
                             <Show when={hasCustomPush()}>
                               <div class="flex items-center gap-2 min-w-0">
                                 <span class="w-10 shrink-0 text-[10.5px] uppercase opacity-55">
-                                  Push
+                                  {t("remotePushShort")}
                                 </span>
                                 <span
                                   class="truncate font-mono text-[var(--text-secondary)] select-all"

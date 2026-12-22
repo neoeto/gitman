@@ -31,11 +31,13 @@ import { SYNC_SHORTCUTS } from "@/components/common/repoContextItems";
 import { GROUP_COLOR_OPTIONS, resolveGroupColor } from "@/lib/repoGroups";
 import { promptDialog } from "@/stores/dialogStore";
 
+type PaletteGroupKind = "View" | "Action" | "Sync" | "Appearance" | "App" | "Repo";
+
 interface PaletteAction {
   id: string;
   label: string;
   searchText?: string;
-  group: string;
+  group: PaletteGroupKind;
   badge?: string;
   badgeColor?: string;
   favorite?: boolean;
@@ -46,18 +48,35 @@ interface PaletteAction {
 export function CommandPalette() {
   const [query, setQuery] = createSignal("");
 
+  const groupLabel = (group: PaletteGroupKind) => {
+    switch (group) {
+      case "View":
+        return t("cmdGroupView");
+      case "Action":
+        return t("cmdGroupAction");
+      case "Sync":
+        return t("cmdGroupSync");
+      case "Appearance":
+        return t("cmdGroupAppearance");
+      case "App":
+        return t("cmdGroupApp");
+      case "Repo":
+        return t("cmdGroupRepo");
+    }
+  };
+
   const actions = createMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [
-      { id: "v-changes", label: "View: Changes & Commit", group: "View", run: () => setActiveView("changes") },
-      { id: "v-history", label: "View: History & Commit Graph", group: "View", run: () => setActiveView("history") },
-      { id: "v-files", label: "View: Repository Files & Browser", group: "View", run: () => setActiveView("files") },
-      { id: "v-worktrees", label: "View: Worktrees Manager", group: "View", run: () => setActiveView("worktrees") },
-      { id: "v-reflog", label: "View: Reflog & Recovery", group: "View", run: () => setActiveView("reflog") },
-      { id: "a-clone", label: `Repo: ${t("cloneFromUrl")}`, group: "Action", run: () => setCloneModalOpen(true) },
-      { id: "a-scan-import", label: `Repo: ${t("scanFolderImport")}`, group: "Action", run: () => openScanModal(null) },
+      { id: "v-changes", label: t("cmdViewChanges"), group: "View", run: () => setActiveView("changes") },
+      { id: "v-history", label: t("cmdViewHistory"), group: "View", run: () => setActiveView("history") },
+      { id: "v-files", label: t("cmdViewFiles"), group: "View", run: () => setActiveView("files") },
+      { id: "v-worktrees", label: t("cmdViewWorktrees"), group: "View", run: () => setActiveView("worktrees") },
+      { id: "v-reflog", label: t("cmdViewReflog"), group: "View", run: () => setActiveView("reflog") },
+      { id: "a-clone", label: `${t("cmdGroupRepo")}: ${t("cloneFromUrl")}`, group: "Action", run: () => setCloneModalOpen(true) },
+      { id: "a-scan-import", label: `${t("cmdGroupRepo")}: ${t("scanFolderImport")}`, group: "Action", run: () => openScanModal(null) },
       {
         id: "a-new-group",
-        label: `Repo: ${t("newGroup")}`,
+        label: `${t("cmdGroupRepo")}: ${t("newGroup")}`,
         group: "Action",
         run: () => {
           void (async () => {
@@ -76,80 +95,80 @@ export function CommandPalette() {
       },
       {
         id: "a-refresh-repo-statuses",
-        label: `Repo: ${t("refreshAllRepoStatuses")}`,
+        label: `${t("cmdGroupRepo")}: ${t("refreshAllRepoStatuses")}`,
         group: "Sync",
         run: () => void refreshRepoSummaries(),
       },
-      { id: "a-wt", label: "Worktree: Create New Worktree", group: "Action", run: () => setAddWtModalOpen(true) },
+      { id: "a-wt", label: t("cmdAddWorktree"), group: "Action", run: () => setAddWtModalOpen(true) },
       ...(activeRepoPath()
         ? [
             {
               id: "a-pull",
               label: `Git: ${t("pull")}`,
-              group: "Sync",
+              group: "Sync" as const,
               shortcut: SYNC_SHORTCUTS.pull,
               run: () => void pullActiveRepo(),
             },
             {
               id: "a-fetch",
               label: `Git: ${t("fetch")}`,
-              group: "Sync",
+              group: "Sync" as const,
               shortcut: SYNC_SHORTCUTS.fetch,
               run: () => void fetchActiveRepo(),
             },
             {
               id: "a-push",
               label: `Git: ${t("push")}`,
-              group: "Sync",
+              group: "Sync" as const,
               shortcut: SYNC_SHORTCUTS.push,
               run: () => void pushActiveRepo(),
             },
             {
               id: "a-refresh",
               label: `Git: ${t("refresh")}`,
-              group: "Sync",
+              group: "Sync" as const,
               shortcut: SYNC_SHORTCUTS.refresh,
               run: () => void refreshAllActiveRepo(),
             },
             {
               id: "a-compare-remote",
-              label: `History: ${t("compareWithRemote")}`,
-              group: "Sync",
+              label: `${t("history")}: ${t("compareWithRemote")}`,
+              group: "Sync" as const,
               run: () => openCompareWithRemote(),
             },
             {
               id: "a-compare-commits",
-              label: `History: ${t("compareCommits")}`,
-              group: "Action",
+              label: `${t("history")}: ${t("compareCommits")}`,
+              group: "Action" as const,
               run: () => openCommitCompare(),
             },
             {
               id: "a-remotes",
-              label: `Remotes: ${t("manageRemotes")}`,
-              group: "Action",
+              label: `${t("remotes")}: ${t("manageRemotes")}`,
+              group: "Action" as const,
               run: () => setRemotesModal({ mode: "manage" }),
             },
             {
               id: "a-remote-add",
-              label: `Remotes: ${t("addRemote")}`,
-              group: "Action",
+              label: `${t("remotes")}: ${t("addRemote")}`,
+              group: "Action" as const,
               run: () => setRemotesModal({ mode: "add" }),
             },
           ]
         : []),
-      { id: "a-glass-liquid", label: "Glass Mode: Liquid Glass", group: "Appearance", run: () => void updatePrefs({ glassMode: "liquid" }) },
-      { id: "a-glass-frosted", label: "Glass Mode: Frosted Glass", group: "Appearance", run: () => void updatePrefs({ glassMode: "frosted" }) },
-      { id: "a-glass-solid", label: "Glass Mode: Solid (Performance)", group: "Appearance", run: () => void updatePrefs({ glassMode: "solid" }) },
+      { id: "a-glass-liquid", label: `${t("glassMode")}: ${t("glassLiquid")}`, group: "Appearance", run: () => void updatePrefs({ glassMode: "liquid" }) },
+      { id: "a-glass-frosted", label: `${t("glassMode")}: ${t("glassFrosted")}`, group: "Appearance", run: () => void updatePrefs({ glassMode: "frosted" }) },
+      { id: "a-glass-solid", label: `${t("glassMode")}: ${t("glassSolid")}`, group: "Appearance", run: () => void updatePrefs({ glassMode: "solid" }) },
       {
         id: "a-reset-layout",
-        label: "Layout: Reset All Panel Sizes",
+        label: t("resetLayout"),
         group: "Appearance",
         run: () => {
           resetAllLayout();
           notify("info", t("layoutResetDone"));
         },
       },
-      { id: "a-settings", label: "Open Settings", group: "App", run: () => setSettingsOpen(true) },
+      { id: "a-settings", label: t("cmdOpenSettings"), group: "App", run: () => setSettingsOpen(true) },
     ];
     const gMap = new Map(groups().map((g) => [g.id, g]));
     const sums = repoSummaries();
@@ -160,7 +179,7 @@ export function CommandPalette() {
       const branchPart = sum?.branch ? ` [${sum.branch}]` : "";
       base.push({
         id: `repo-${r.id}`,
-        label: `Open Repo: ${r.name}${branchPart} (${r.path})`,
+        label: `${t("openRepo")}: ${r.name}${branchPart} (${r.path})`,
         searchText: `${r.name} ${r.path} ${grp?.name ?? ""} ${sum?.branch ?? ""}`,
         group: "Repo",
         badge: grp?.name,
@@ -193,7 +212,7 @@ export function CommandPalette() {
             <Command size={15} class="opacity-60" />
             <input
               class="flex-1 bg-transparent outline-none text-[13.5px]"
-              placeholder="Type a command or repository name..."
+              placeholder={t("cmdSearchPlaceholder")}
               autocomplete="off"
               autocapitalize="off"
               spellcheck={false}
@@ -250,7 +269,7 @@ export function CommandPalette() {
                   <Show when={act.shortcut}>
                     <span class="font-mono text-[10.5px] opacity-60">{act.shortcut}</span>
                   </Show>
-                  <span class="text-[10.5px] opacity-50">{act.group}</span>
+                  <span class="text-[10.5px] opacity-50">{groupLabel(act.group)}</span>
                 </button>
               )}
             </For>

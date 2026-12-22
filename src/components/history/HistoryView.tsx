@@ -852,7 +852,7 @@ export function HistoryView() {
     if (!p) return;
     try {
       const msg = await ipc.cherryPick(p, [oid], false, true);
-      notify("info", msg || "Cherry-pick done");
+      notify("info", msg || t("cherryPickDone"));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -864,7 +864,7 @@ export function HistoryView() {
     if (!p) return;
     try {
       const msg = await ipc.revertCommit(p, oid, false);
-      notify("info", msg || "Reverted");
+      notify("info", msg || t("revertedToast"));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -882,7 +882,7 @@ export function HistoryView() {
     if (!mode) return;
     try {
       await ipc.resetTo(p, oid, mode);
-      notify("success", `Reset (${mode}) to ${oid.slice(0, 7)}`);
+      notify("success", t("resetDoneToast", { mode, oid: oid.slice(0, 7) }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -896,10 +896,10 @@ export function HistoryView() {
       const info = await ipc.getCommitInfo(p, row.oid);
       const full = info.body ? `${info.summary}\n\n${info.body}` : info.summary;
       await navigator.clipboard.writeText(full);
-      notify("info", `Copied message (${row.shortOid})`);
+      notify("info", t("copiedMessageToast", { oid: row.shortOid }));
     } catch {
       await navigator.clipboard.writeText(row.summary);
-      notify("info", `Copied message (${row.shortOid})`);
+      notify("info", t("copiedMessageToast", { oid: row.shortOid }));
     }
   };
 
@@ -921,7 +921,7 @@ export function HistoryView() {
         true
       );
       clearMultiSelect();
-      notify("info", msg || `Cherry-picked ${rows.length} commit(s)`);
+      notify("info", msg || t("cherryPickBatchDone", { count: rows.length }));
       await refreshAllActiveRepo();
     } catch (err) {
       handleError(err);
@@ -972,7 +972,7 @@ export function HistoryView() {
       rows.length === 1 ? `${rows[0].shortOid}.patch` : `commits-${rows.length}.patch`;
     const targetPath = await save({
       defaultPath: defaultName,
-      filters: [{ name: "Patch", extensions: ["patch", "diff"] }],
+      filters: [{ name: t("patchFilterName"), extensions: ["patch", "diff"] }],
     });
     if (typeof targetPath !== "string" || !targetPath.trim()) return;
     try {
@@ -1021,16 +1021,16 @@ export function HistoryView() {
     const bs = bisectState();
     if (!bs.active) return null;
     if (bs.culpritOid === oid) {
-      return { label: "CULPRIT", bg: "var(--danger)", color: "#fff" };
+      return { label: t("badgeCulprit"), bg: "var(--danger)", color: "#fff" };
     }
     if (bs.badOid === oid) {
-      return { label: "BAD", bg: "var(--danger-soft)", color: "var(--danger)" };
+      return { label: t("badgeBad"), bg: "var(--danger-soft)", color: "var(--danger)" };
     }
     if (bs.goodOids.includes(oid)) {
-      return { label: "GOOD", bg: "var(--success-soft)", color: "var(--success)" };
+      return { label: t("badgeGood"), bg: "var(--success-soft)", color: "var(--success)" };
     }
     if (bs.skipOids.includes(oid)) {
-      return { label: "SKIP", bg: "var(--warning-soft)", color: "var(--warning)" };
+      return { label: t("badgeSkip"), bg: "var(--warning-soft)", color: "var(--warning)" };
     }
     return null;
   };
@@ -1212,7 +1212,7 @@ export function HistoryView() {
         </div>
         <input
           class="glass-input w-28 xl:w-32 !py-1 text-[12px]"
-          placeholder="Author"
+          placeholder={t("filterAuthorPlaceholder")}
           autocomplete="off"
           autocapitalize="off"
           spellcheck={false}
@@ -1225,7 +1225,7 @@ export function HistoryView() {
         />
         <input
           class="glass-input w-32 xl:w-36 !py-1 text-[12px]"
-          placeholder="File path"
+          placeholder={t("filterFilePathPlaceholder")}
           autocomplete="off"
           autocapitalize="off"
           spellcheck={false}
@@ -1244,7 +1244,7 @@ export function HistoryView() {
           value={historyScope() === "all" || historyScope() === "head" ? historyScope() : "branch"}
           options={(() => {
             const opts: GlassSelectOption[] = [
-              { value: "all", label: "All Refs" },
+              { value: "all", label: t("filterAllRefs") },
               { value: "head", label: "HEAD" },
             ];
             if (historyScope() !== "all" && historyScope() !== "head") {
@@ -1483,7 +1483,7 @@ export function HistoryView() {
                                 class="shrink-0 rounded px-1 py-[0.5px] font-mono text-[9.5px] font-bold"
                                 style={{ background: "var(--purple)", color: "#fff" }}
                               >
-                                BASE
+                                {t("badgeBase")}
                               </span>
                             </Show>
                             <Show when={isTarget()}>
@@ -1491,7 +1491,7 @@ export function HistoryView() {
                                 class="shrink-0 rounded px-1 py-[0.5px] font-mono text-[9.5px] font-bold"
                                 style={{ background: "var(--accent)", color: "#fff" }}
                               >
-                                TARGET
+                                {t("badgeTarget")}
                               </span>
                             </Show>
                             <Show when={bisectBadgeForOid(r().oid)}>
@@ -1648,7 +1648,7 @@ export function HistoryView() {
                           title={t("copyHash")}
                           onClick={() => {
                             void navigator.clipboard.writeText(det().oid);
-                            notify("info", `Copied ${det().oid.slice(0, 7)}`);
+                            notify("info", `${t("copiedToClipboard")} ${det().oid.slice(0, 7)}`);
                           }}
                         >
                           <Copy size={11} />
@@ -1703,7 +1703,7 @@ export function HistoryView() {
                         onClick={() => void handleCreateBranchAt(det().oid, det().summary)}
                       >
                         <GitBranch size={10} />
-                        <span>Branch</span>
+                        <span>{t("createBranch")}</span>
                       </button>
                       <button
                         class="glass-btn !py-0.5 !px-2 text-[10.5px]"
@@ -1724,14 +1724,14 @@ export function HistoryView() {
                         onClick={() => setRebaseModalOnto(det().oid)}
                       >
                         <Layers size={10} />
-                        <span>Rebase -i</span>
+                        <span>{t("interactiveRebase")}</span>
                       </button>
                       <button
                         class="glass-btn glass-btn-danger !py-0.5 !px-2 text-[10.5px]"
                         onClick={() => void handleResetToCommit(det().oid, det().summary)}
                       >
                         <RotateCcw size={10} />
-                        <span>Reset</span>
+                        <span>{t("reset")}</span>
                       </button>
                     </div>
                   </div>
@@ -1889,7 +1889,7 @@ export function HistoryView() {
         }
         onCopyHash={(row) => {
           void navigator.clipboard.writeText(row.oid);
-          notify("info", `Copied ${row.shortOid}`);
+          notify("info", `${t("copiedToClipboard")} ${row.shortOid}`);
         }}
         onCopyMessage={(row) => void handleCopyCommitMessage(row)}
         onCompareStart={(row) => startCompareFromCommit(row.oid)}
