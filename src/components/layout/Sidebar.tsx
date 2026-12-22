@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import {
   Archive,
   Boxes,
@@ -26,10 +26,12 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Settings2,
   Tag,
   Trash2,
   Upload,
+  X,
 } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
@@ -85,6 +87,107 @@ import {
   updateLayout,
 } from "@/stores/layoutStore";
 
+function HighlightMatch(props: { text: string; query: string; onAccentBg?: boolean }) {
+  const segments = createMemo(() => {
+    const text = props.text;
+    const q = props.query.trim();
+    if (!q) return [{ text, match: false }];
+    const lowerText = text.toLowerCase();
+    const lowerQ = q.toLowerCase();
+    const parts: { text: string; match: boolean }[] = [];
+    let idx = 0;
+    while (idx < text.length) {
+      const found = lowerText.indexOf(lowerQ, idx);
+      if (found === -1) {
+        parts.push({ text: text.slice(idx), match: false });
+        break;
+      }
+      if (found > idx) {
+        parts.push({ text: text.slice(idx, found), match: false });
+      }
+      parts.push({ text: text.slice(found, found + q.length), match: true });
+      idx = found + q.length;
+    }
+    return parts;
+  });
+
+  return (
+    <For each={segments()}>
+      {(part) =>
+        part.match ? (
+          <mark
+            class="rounded-[3px] px-[1px] font-semibold"
+            style={{
+              background: props.onAccentBg ? "var(--warning-soft)" : "var(--accent-soft)",
+              color: props.onAccentBg ? "inherit" : "var(--accent)",
+            }}
+          >
+            {part.text}
+          </mark>
+        ) : (
+          <>{part.text}</>
+        )
+      }
+    </For>
+  );
+}
+
+function RefSectionSearchBar(props: {
+  value: string;
+  placeholder: string;
+  clearTitle: string;
+  inputRef?: (el: HTMLInputElement) => void;
+  onInput: (value: string) => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div class="px-1 pt-0.5 pb-1">
+      <div class="relative flex items-center">
+        <Search
+          size={11.5}
+          class="pointer-events-none absolute left-2 text-[var(--text-muted)] opacity-75"
+        />
+        <input
+          ref={(el) => props.inputRef?.(el)}
+          class="glass-input w-full !py-1 !pl-6.5 !pr-6 text-[11px]"
+          placeholder={props.placeholder}
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck={false}
+          autocorrect="off"
+          value={props.value}
+          onInput={(e) => props.onInput(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (props.value.length > 0) {
+                props.onClear();
+              } else {
+                props.onClose();
+              }
+            }
+          }}
+        />
+        <Show when={props.value.length > 0}>
+          <button
+            type="button"
+            class="absolute right-1.5 rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            title={props.clearTitle}
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onClear();
+            }}
+          >
+            <X size={11} />
+          </button>
+        </Show>
+      </div>
+    </div>
+  );
+}
+
 export function Sidebar() {
   let asideRef: HTMLElement | undefined;
   let reposBlockRef: HTMLDivElement | undefined;
@@ -102,6 +205,43 @@ export function Sidebar() {
   const [newTagName, setNewTagName] = createSignal<string | null>(null);
   const [newStashMsg, setNewStashMsg] = createSignal<string | null>(null);
   const [stashFilter, setStashFilter] = createSignal("");
+  const [localSearchOpen, setLocalSearchOpen] = createSignal(false);
+  const [localSearchQuery, setLocalSearchQuery] = createSignal("");
+  const [remoteSearchOpen, setRemoteSearchOpen] = createSignal(false);
+  const [remoteSearchQuery, setRemoteSearchQuery] = createSignal("");
+  const [tagSearchOpen, setTagSearchOpen] = createSignal(false);
+  const [tagSearchQuery, setTagSearchQuery] = createSignal("");
+
+  let localSearchInputRef: HTMLInputElement | undefined;
+  let remoteSearchInputRef: HTMLInputElement | undefined;
+  let tagSearchInputRef: HTMLInputElement | undefined;
+
+  createEffect(() => {
+    activeRepoPath();
+    setLocalSearchOpen(false);
+    setLocalSearchQuery("");
+    setRemoteSearchOpen(false);
+    setRemoteSearchQuery("");
+    setTagSearchOpen(false);
+    setTagSearchQuery("");
+  });
+
+  const toggleRefSearch = (
+    isOpen: boolean,
+    setOpen: (v: boolean) => void,
+    setQuery: (v: string) => void,
+    setSectionOpen: (v: boolean) => void,
+    focusInput: () => void
+  ) => {
+    if (isOpen) {
+      setOpen(false);
+      setQuery("");
+    } else {
+      setSectionOpen(true);
+      setOpen(true);
+      requestAnimationFrame(focusInput);
+    }
+  };
 
   const filteredStashes = createMemo(() => {
     const q = stashFilter().trim().toLowerCase();
@@ -122,6 +262,22 @@ export function Sidebar() {
   const localRefs = createMemo(() => refs().filter((r) => r.kind === "local"));
   const remoteRefs = createMemo(() => refs().filter((r) => r.kind === "remote"));
   const tagRefs = createMemo(() => refs().filter((r) => r.kind === "tag"));
+
+  const filteredLocalRefs = createMemo(() => {
+    const q = localSearchQuery().trim().toLowerCase();
+    if (!q) return localRefs();
+    return localRefs().filter((r) => r.name.toLowerCase().includes(q));
+  });
+  const filteredRemoteRefs = createMemo(() => {
+    const q = remoteSearchQuery().trim().toLowerCase();
+    if (!q) return remoteRefs();
+    return remoteRefs().filter((r) => r.name.toLowerCase().includes(q));
+  });
+  const filteredTagRefs = createMemo(() => {
+    const q = tagSearchQuery().trim().toLowerCase();
+    if (!q) return tagRefs();
+    return tagRefs().filter((r) => r.name.toLowerCase().includes(q));
+  });
 
   const activeRepoMeta = createMemo(() => {
     const p = activeRepoPath();
@@ -914,6 +1070,10 @@ export function Sidebar() {
     try {
       await ipc.createBranch(p, name, null, true);
       setNewBranchName(null);
+      const q = localSearchQuery().trim().toLowerCase();
+      if (q && !name.toLowerCase().includes(q)) {
+        setLocalSearchQuery("");
+      }
       notify("success", `Created & switched to ${name}`);
       await refreshAllActiveRepo();
     } catch (err) {
@@ -928,6 +1088,10 @@ export function Sidebar() {
     try {
       await ipc.createTag(p, name, null, null);
       setNewTagName(null);
+      const q = tagSearchQuery().trim().toLowerCase();
+      if (q && !name.toLowerCase().includes(q)) {
+        setTagSearchQuery("");
+      }
       notify("success", `Tag ${name} created`);
       await refreshAllActiveRepo();
     } catch (err) {
@@ -1184,21 +1348,55 @@ export function Sidebar() {
           {/* Local Branches */}
           <div>
             <div class={sectionBtnClass} onClick={() => setOpenLocal((v) => !v)}>
-              <span class="flex items-center gap-1">
-                <ChevronRight size={12} class={`chevron-rot ${openLocal() ? "open" : ""}`} />
-                {t("localBranches")} ({localRefs().length})
+              <span class="flex items-center gap-1 min-w-0">
+                <ChevronRight size={12} class={`chevron-rot shrink-0 ${openLocal() ? "open" : ""}`} />
+                <span class="truncate">
+                  {t("localBranches")} (
+                  {localSearchQuery().trim().length > 0
+                    ? `${filteredLocalRefs().length}/${localRefs().length}`
+                    : localRefs().length}
+                  )
+                </span>
               </span>
-              <button
-                class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOpenLocal(true);
-                  setNewBranchName("");
-                }}
-                title={t("createBranch")}
-              >
-                <Plus size={12} />
-              </button>
+              <div class="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  class={`rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer ${
+                    localSearchOpen() || localSearchQuery().trim().length > 0
+                      ? "text-[var(--accent)]"
+                      : ""
+                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleRefSearch(
+                      localSearchOpen(),
+                      setLocalSearchOpen,
+                      setLocalSearchQuery,
+                      setOpenLocal,
+                      () => localSearchInputRef?.focus()
+                    );
+                  }}
+                  title={t("searchLocalBranches")}
+                >
+                  <Search size={11.5} />
+                </button>
+                <button
+                  type="button"
+                  class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenLocal(true);
+                    if (localSearchOpen() && !localSearchQuery().trim()) {
+                      setLocalSearchOpen(false);
+                      setLocalSearchQuery("");
+                    }
+                    setNewBranchName("");
+                  }}
+                  title={t("createBranch")}
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
             </div>
             <Show when={openLocal()}>
               <div class="accordion-enter mt-0.5 space-y-0.5">
@@ -1221,7 +1419,43 @@ export function Sidebar() {
                     />
                   </div>
                 </Show>
-                <For each={localRefs()}>
+                <Show when={localSearchOpen() || localSearchQuery().length > 0}>
+                  <RefSectionSearchBar
+                    value={localSearchQuery()}
+                    placeholder={t("localBranchSearchPlaceholder")}
+                    clearTitle={t("clearSearch")}
+                    inputRef={(el) => {
+                      localSearchInputRef = el;
+                    }}
+                    onInput={(v) => setLocalSearchQuery(v)}
+                    onClear={() => {
+                      setLocalSearchQuery("");
+                      localSearchInputRef?.focus();
+                    }}
+                    onClose={() => {
+                      setLocalSearchOpen(false);
+                      setLocalSearchQuery("");
+                    }}
+                  />
+                </Show>
+                <Show when={localSearchQuery().trim().length > 0 && filteredLocalRefs().length === 0}>
+                  <div class="rounded-lg px-2 py-2.5 text-center text-[11px] text-[var(--text-muted)]">
+                    <div>{t("noMatchingLocalBranches")}</div>
+                    <button
+                      type="button"
+                      class="mt-1 text-[11px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                      onClick={() => {
+                        setLocalSearchQuery("");
+                        setLocalSearchOpen(true);
+                        requestAnimationFrame(() => localSearchInputRef?.focus());
+                      }}
+                    >
+                      {t("clearSearch")}
+                    </button>
+                  </div>
+                </Show>
+                <For each={filteredLocalRefs()}>
                   {(r) => {
                     const isMenuTarget = () =>
                       sidebarMenu()?.kind === "ref" &&
@@ -1250,7 +1484,9 @@ export function Sidebar() {
                       title={r.checkedOutIn ? `Checked out in: ${r.checkedOutIn}` : r.summary}
                     >
                       <GitBranch size={12} class="shrink-0 opacity-75" />
-                      <span class="truncate flex-1">{r.name}</span>
+                      <span class="truncate flex-1">
+                        <HighlightMatch text={r.name} query={localSearchQuery()} onAccentBg={r.isHead} />
+                      </span>
                       <Show when={r.checkedOutIn && !r.isHead}>
                         <span title={r.checkedOutIn!} class="flex items-center">
                           <Layers size={10} style={{ color: "var(--purple)" }} />
@@ -1339,15 +1575,80 @@ export function Sidebar() {
 
           {/* Remote Branches */}
           <div>
-            <button class={sectionBtnClass} onClick={() => setOpenRemote((v) => !v)}>
-              <span class="flex items-center gap-1">
-                <ChevronRight size={12} class={`chevron-rot ${openRemote() ? "open" : ""}`} />
-                {t("remoteBranches")} ({remoteRefs().length})
+            <div class={sectionBtnClass} onClick={() => setOpenRemote((v) => !v)}>
+              <span class="flex items-center gap-1 min-w-0">
+                <ChevronRight size={12} class={`chevron-rot shrink-0 ${openRemote() ? "open" : ""}`} />
+                <span class="truncate">
+                  {t("remoteBranches")} (
+                  {remoteSearchQuery().trim().length > 0
+                    ? `${filteredRemoteRefs().length}/${remoteRefs().length}`
+                    : remoteRefs().length}
+                  )
+                </span>
               </span>
-            </button>
+              <div class="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  class={`rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer ${
+                    remoteSearchOpen() || remoteSearchQuery().trim().length > 0
+                      ? "text-[var(--accent)]"
+                      : ""
+                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleRefSearch(
+                      remoteSearchOpen(),
+                      setRemoteSearchOpen,
+                      setRemoteSearchQuery,
+                      setOpenRemote,
+                      () => remoteSearchInputRef?.focus()
+                    );
+                  }}
+                  title={t("searchRemoteBranches")}
+                >
+                  <Search size={11.5} />
+                </button>
+              </div>
+            </div>
             <Show when={openRemote()}>
               <div class="accordion-enter mt-0.5 space-y-0.5">
-                <For each={remoteRefs()}>
+                <Show when={remoteSearchOpen() || remoteSearchQuery().length > 0}>
+                  <RefSectionSearchBar
+                    value={remoteSearchQuery()}
+                    placeholder={t("remoteBranchSearchPlaceholder")}
+                    clearTitle={t("clearSearch")}
+                    inputRef={(el) => {
+                      remoteSearchInputRef = el;
+                    }}
+                    onInput={(v) => setRemoteSearchQuery(v)}
+                    onClear={() => {
+                      setRemoteSearchQuery("");
+                      remoteSearchInputRef?.focus();
+                    }}
+                    onClose={() => {
+                      setRemoteSearchOpen(false);
+                      setRemoteSearchQuery("");
+                    }}
+                  />
+                </Show>
+                <Show when={remoteSearchQuery().trim().length > 0 && filteredRemoteRefs().length === 0}>
+                  <div class="rounded-lg px-2 py-2.5 text-center text-[11px] text-[var(--text-muted)]">
+                    <div>{t("noMatchingRemoteBranches")}</div>
+                    <button
+                      type="button"
+                      class="mt-1 text-[11px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                      onClick={() => {
+                        setRemoteSearchQuery("");
+                        setRemoteSearchOpen(true);
+                        requestAnimationFrame(() => remoteSearchInputRef?.focus());
+                      }}
+                    >
+                      {t("clearSearch")}
+                    </button>
+                  </div>
+                </Show>
+                <For each={filteredRemoteRefs()}>
                   {(r) => {
                     const isMenuTarget = () =>
                       sidebarMenu()?.kind === "ref" &&
@@ -1367,7 +1668,9 @@ export function Sidebar() {
                       title="Double-click to track & checkout"
                     >
                       <Globe size={12} class="shrink-0 opacity-65" />
-                      <span class="truncate flex-1">{r.name}</span>
+                      <span class="truncate flex-1">
+                        <HighlightMatch text={r.name} query={remoteSearchQuery()} />
+                      </span>
                       <button
                         class="hidden group-hover:inline rounded p-0.5 text-[var(--accent)] hover:bg-black/10 dark:hover:bg-white/10"
                         title={t("compareWithHead")}
@@ -1389,21 +1692,55 @@ export function Sidebar() {
           {/* Tags */}
           <div>
             <div class={sectionBtnClass} onClick={() => setOpenTags((v) => !v)}>
-              <span class="flex items-center gap-1">
-                <ChevronRight size={12} class={`chevron-rot ${openTags() ? "open" : ""}`} />
-                {t("tags")} ({tagRefs().length})
+              <span class="flex items-center gap-1 min-w-0">
+                <ChevronRight size={12} class={`chevron-rot shrink-0 ${openTags() ? "open" : ""}`} />
+                <span class="truncate">
+                  {t("tags")} (
+                  {tagSearchQuery().trim().length > 0
+                    ? `${filteredTagRefs().length}/${tagRefs().length}`
+                    : tagRefs().length}
+                  )
+                </span>
               </span>
-              <button
-                class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOpenTags(true);
-                  setNewTagName("");
-                }}
-                title={t("createTag")}
-              >
-                <Plus size={12} />
-              </button>
+              <div class="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  class={`rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer ${
+                    tagSearchOpen() || tagSearchQuery().trim().length > 0
+                      ? "text-[var(--accent)]"
+                      : ""
+                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleRefSearch(
+                      tagSearchOpen(),
+                      setTagSearchOpen,
+                      setTagSearchQuery,
+                      setOpenTags,
+                      () => tagSearchInputRef?.focus()
+                    );
+                  }}
+                  title={t("searchTags")}
+                >
+                  <Search size={11.5} />
+                </button>
+                <button
+                  type="button"
+                  class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenTags(true);
+                    if (tagSearchOpen() && !tagSearchQuery().trim()) {
+                      setTagSearchOpen(false);
+                      setTagSearchQuery("");
+                    }
+                    setNewTagName("");
+                  }}
+                  title={t("createTag")}
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
             </div>
             <Show when={openTags()}>
               <div class="accordion-enter mt-0.5 space-y-0.5">
@@ -1426,7 +1763,43 @@ export function Sidebar() {
                     />
                   </div>
                 </Show>
-                <For each={tagRefs()}>
+                <Show when={tagSearchOpen() || tagSearchQuery().length > 0}>
+                  <RefSectionSearchBar
+                    value={tagSearchQuery()}
+                    placeholder={t("tagSearchPlaceholder")}
+                    clearTitle={t("clearSearch")}
+                    inputRef={(el) => {
+                      tagSearchInputRef = el;
+                    }}
+                    onInput={(v) => setTagSearchQuery(v)}
+                    onClear={() => {
+                      setTagSearchQuery("");
+                      tagSearchInputRef?.focus();
+                    }}
+                    onClose={() => {
+                      setTagSearchOpen(false);
+                      setTagSearchQuery("");
+                    }}
+                  />
+                </Show>
+                <Show when={tagSearchQuery().trim().length > 0 && filteredTagRefs().length === 0}>
+                  <div class="rounded-lg px-2 py-2.5 text-center text-[11px] text-[var(--text-muted)]">
+                    <div>{t("noMatchingTags")}</div>
+                    <button
+                      type="button"
+                      class="mt-1 text-[11px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                      onClick={() => {
+                        setTagSearchQuery("");
+                        setTagSearchOpen(true);
+                        requestAnimationFrame(() => tagSearchInputRef?.focus());
+                      }}
+                    >
+                      {t("clearSearch")}
+                    </button>
+                  </div>
+                </Show>
+                <For each={filteredTagRefs()}>
                   {(r) => {
                     const isMenuTarget = () =>
                       sidebarMenu()?.kind === "ref" &&
@@ -1444,7 +1817,9 @@ export function Sidebar() {
                       }
                     >
                       <Tag size={12} class="shrink-0 opacity-70" style={{ color: "var(--warning)" }} />
-                      <span class="truncate flex-1">{r.name}</span>
+                      <span class="truncate flex-1">
+                        <HighlightMatch text={r.name} query={tagSearchQuery()} />
+                      </span>
                       <button
                         class="hidden group-hover:inline rounded p-0.5 text-[var(--accent)] hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
                         title={t("compareWithHead")}
