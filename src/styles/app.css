@@ -135,16 +135,79 @@
   height: 0;
 }
 
-/* Integrated Terminal (xterm.js) transparency & alignment with Liquid Glass panels */
+/* Integrated Terminal (xterm.js) transparency & Liquid Glass scrollbar */
 .terminal-host .xterm {
   height: 100%;
 }
 
 .terminal-host .xterm-viewport {
   background-color: transparent !important;
-  scrollbar-width: thin;
 }
 
 .terminal-host .xterm-screen {
   background-color: transparent !important;
+}
+
+.terminal-host .xterm-scrollable-element > .shadow {
+  display: none !important;
+}
+
+.terminal-host .xterm-scrollable-element > .scrollbar.vertical {
+  width: 8px !important;
+  right: 0 !important;
+  background: transparent !important;
+}
+
+.terminal-host .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  width: var(--scrollbar-size, 4px) !important;
+  left: auto !important;
+  right: 2px !important;
+  border-radius: 9999px !important;
+  background: var(--scrollbar-thumb) !important;
+  box-shadow: var(--scrollbar-thumb-shadow) !important;
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+
+.terminal-host:hover .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  background: var(--scrollbar-thumb-contain, var(--scrollbar-thumb)) !important;
+}
+
+.terminal-host .xterm-scrollable-element > .scrollbar.vertical > .slider:hover {
+  background: var(--scrollbar-thumb-hover) !important;
+  box-shadow: var(--scrollbar-thumb-shadow-hover) !important;
+}
+
+.terminal-host .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  background: var(--scrollbar-thumb-active, var(--scrollbar-thumb-hover)) !important;
+  box-shadow: var(--scrollbar-thumb-shadow-hover) !important;
+}
+
+.terminal-host .xterm-scrollable-element > .scrollbar.horizontal {
+  height: 8px !important;
+  bottom: 0 !important;
+  background: transparent !important;
+}
+
+.terminal-host .xterm-scrollable-element > .scrollbar.horizontal > .slider {
+  height: var(--scrollbar-size, 4px) !important;
+  top: auto !important;
+  bottom: 2px !important;
+  border-radius: 9999px !important;
+  background: var(--scrollbar-thumb-h, var(--scrollbar-thumb)) !important;
+  box-shadow: var(--scrollbar-thumb-shadow) !important;
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+
+.terminal-host:hover .xterm-scrollable-element > .scrollbar.horizontal > .slider {
+  background: var(--scrollbar-thumb-contain-h, var(--scrollbar-thumb-contain, var(--scrollbar-thumb))) !important;
+}
+
+.terminal-host .xterm-scrollable-element > .scrollbar.horizontal > .slider:hover {
+  background: var(--scrollbar-thumb-hover-h, var(--scrollbar-thumb-hover)) !important;
+  box-shadow: var(--scrollbar-thumb-shadow-hover) !important;
+}
+
+.terminal-host .xterm-scrollable-element > .scrollbar.horizontal > .slider.active {
+  background: var(--scrollbar-thumb-active, var(--scrollbar-thumb-hover)) !important;
+  box-shadow: var(--scrollbar-thumb-shadow-hover) !important;
 }

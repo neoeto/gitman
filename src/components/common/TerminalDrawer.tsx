@@ -39,6 +39,9 @@ const LIGHT_THEME: ITheme = {
   cursor: "#0284c7",
   cursorAccent: "#ffffff",
   selectionBackground: "rgba(2, 132, 199, 0.22)",
+  scrollbarSliderBackground: "rgba(15, 23, 42, 0.15)",
+  scrollbarSliderHoverBackground: "rgba(2, 132, 199, 0.52)",
+  scrollbarSliderActiveBackground: "rgba(2, 132, 199, 0.78)",
   black: "#0f172a",
   red: "#dc2626",
   green: "#16a34a",
@@ -63,6 +66,9 @@ const DARK_THEME: ITheme = {
   cursor: "#38bdf8",
   cursorAccent: "#0f172a",
   selectionBackground: "rgba(56, 189, 248, 0.28)",
+  scrollbarSliderBackground: "rgba(226, 232, 240, 0.16)",
+  scrollbarSliderHoverBackground: "rgba(56, 189, 248, 0.55)",
+  scrollbarSliderActiveBackground: "rgba(56, 189, 248, 0.78)",
   black: "#1e293b",
   red: "#f87171",
   green: "#4ade80",
@@ -89,6 +95,10 @@ function resolveIsDark(): boolean {
     typeof window !== "undefined" &&
     window.matchMedia("(prefers-color-scheme: dark)").matches
   );
+}
+
+function getTerminalFontSize(base?: number): number {
+  return Math.max(10, Math.min(16, (base || 12) - 1));
 }
 
 const SESSION_ID = "gitman-main-terminal";
@@ -143,7 +153,7 @@ export function TerminalDrawer() {
   const ensureTerminalMounted = () => {
     if (term || !hostRef) return;
 
-    const fontSize = Math.max(11, Math.min(18, prefs().fontSize || 12));
+    const fontSize = getTerminalFontSize(prefs().fontSize);
     term = new XTerm({
       allowTransparency: true,
       cursorBlink: true,
@@ -151,7 +161,7 @@ export function TerminalDrawer() {
       fontFamily:
         '"SF Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, Menlo, Monaco, Consolas, monospace',
       fontSize,
-      lineHeight: 1.32,
+      lineHeight: 1.25,
       scrollback: 5000,
       theme: resolveIsDark() ? DARK_THEME : LIGHT_THEME,
       macOptionIsMeta: true,
@@ -301,7 +311,7 @@ export function TerminalDrawer() {
       () => prefs().fontSize,
       (size) => {
         if (!term) return;
-        term.options.fontSize = Math.max(11, Math.min(18, size || 12));
+        term.options.fontSize = getTerminalFontSize(size);
         fitAndResize();
       },
       { defer: true }
