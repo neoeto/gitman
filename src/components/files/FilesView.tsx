@@ -4,9 +4,12 @@ import type { Language } from "@codemirror/language";
 import {
   AlertTriangle,
   ArrowRight,
+  CaseSensitive,
+  ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  ChevronUp,
   Copy,
   Eye,
   FileCode2,
@@ -21,10 +24,12 @@ import {
   Pencil,
   Redo2,
   RefreshCw,
+  Regex,
   RotateCcw,
   Save,
   Search,
   Undo2,
+  WholeWord,
   WrapText,
   X,
 } from "lucide-solid";
@@ -37,23 +42,35 @@ import {
 } from "@/lib/fileTree";
 import { getCachedLanguage, loadLanguage } from "@/lib/langLoader";
 import { highlightCodeLines } from "@/lib/syntaxHighlight";
+import { searchLines } from "@/lib/textSearch";
 import type { RepoFileEntry, WorkingFileContent } from "@/lib/types";
 import {
   activeRepoPath,
   activeView,
+  addSubmoduleModalOpen,
+  addWtModalOpen,
   attachSheen,
+  blameTarget,
+  cloneModalOpen,
+  fileHistoryTarget,
   handleError,
   loadHistory,
   notify,
   openFileInChanges,
+  paletteOpen,
   prefs,
+  rebaseModalOnto,
   refreshStatusAndOp,
+  remotesModal,
   repoStatus,
+  scanModalOpen,
   setActiveConflictFile,
   setActiveView,
   setBlameTarget,
   setFileHistoryTarget,
   setHistoryFileFilter,
+  settingsOpen,
+  stashPreviewTarget,
   t,
   worktreeChangeSeq,
 } from "@/stores/appStore";
@@ -159,6 +176,14 @@ export function FilesView() {
   const [externalDiskChange, setExternalDiskChange] = createSignal<WorkingFileContent | null>(null);
   const [externalDeleted, setExternalDeleted] = createSignal(false);
 
+  // Read-only viewer content search state
+  const [viewerSearchOpen, setViewerSearchOpen] = createSignal(false);
+  const [viewerSearchQuery, setViewerSearchQuery] = createSignal("");
+  const [viewerSearchCaseSensitive, setViewerSearchCaseSensitive] = createSignal(false);
+  const [viewerSearchWholeWord, setViewerSearchWholeWord] = createSignal(false);
+  const [viewerSearchRegex, setViewerSearchRegex] = createSignal(false);
+  const [activeMatchIdx, setActiveMatchIdx] = createSignal(0);
+
   const [fileMenu, setFileMenu] = createSignal<{
     entry: RepoFileEntry;
     x: number;
@@ -167,6 +192,8 @@ export function FilesView() {
 
   let containerRef: HTMLDivElement | undefined;
   let treeScrollRef: HTMLDivElement | undefined;
+  let viewerScrollRef: HTMLDivElement | undefined;
+  let viewerSearchInputRef: HTMLInputElement | undefined;
   let editorHandle: FileCodeEditorHandle | undefined;
   let leftDragStartWidth = layout.filesLeftWidth;
   let listSeq = 0;
@@ -180,6 +207,24 @@ export function FilesView() {
     const data = fileData();
     return !!data && !data.isBinary && !data.truncated && !loadingFile();
   });
+
+  const canSearchCurrentFile = createMemo(() => {
+    const data = fileData();
+    return !!data && !data.isBinary && !loadingFile();
+  });
+
+  const hasOpenAppModal = () =>
+    paletteOpen() ||
+    settingsOpen() ||
+    cloneModalOpen() ||
+    scanModalOpen() ||
+    addWtModalOpen() ||
+    addSubmoduleModalOpen() ||
+    remotesModal() !== null ||
+    rebaseModalOnto() !== null ||
+    blameTarget() !== null ||
+    fileHistoryTarget() !== null ||
+    stashPreviewTarget() !== null;
 
   const currentFileGitStatus = createMemo(() => {
     const sp = selectedPath();
@@ -396,6 +441,7 @@ export function FilesView() {
   const enterEditMode = () => {
     const data = fileData();
     if (!data || data.isBinary || data.truncated || loadingFile()) return;
+    setViewerSearchOpen(false);
     const eol = detectLineEnding(data.content);
     const norm = normalizeLineEndings(data.content);
     setLineEnding(eol);
@@ -495,6 +541,8 @@ export function FilesView() {
     on(activeRepoPath, (p) => {
       staleWhileHidden = false;
       resetEditState();
+      setViewerSearchOpen(false);
+      setActiveMatchIdx(0);
       setSelectedPath(null);
       setFileData(null);
       setFilterText("");
@@ -507,12 +555,43 @@ export function FilesView() {
     })
   );
 
-  // Scoped keyboard shortcuts for Files view (Cmd/Ctrl+E to toggle edit, Cmd/Ctrl+S to save)
+  // Scoped keyboard shortcuts for Files view (Cmd/Ctrl+E edit, Cmd/Ctrl+S save, Cmd/Ctrl+F find in viewer)
   createEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (activeView() !== "files" || activeDialog()) return;
+
+      if (e.key === "Escape") {
+        if (
+          !editing() &&
+          viewerSearchOpen() &&
+          fileMenu() === null &&
+          !hasOpenAppModal()
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeViewerSearch();
+        }
+        return;
+      }
+
+      if (e.key === "F3" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (!editing() && viewerSearchOpen() && viewerSearchResult().matches.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          jumpToMatch(e.shiftKey ? -1 : 1);
+        }
+        return;
+      }
+
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       const key = e.key.toLowerCase();
+
+      if (key === "f" && !editing() && canSearchCurrentFile() && !hasOpenAppModal()) {
+        e.preventDefault();
+        e.stopPropagation();
+        openViewerSearch();
+        return;
+      }
 
       if (key === "s" && editing()) {
         e.preventDefault();
@@ -607,6 +686,123 @@ export function FilesView() {
     if (!data || data.isBinary || !data.content) return [];
     return highlightCodeLines(data.content, syntaxLang());
   });
+
+  const viewerSearchResult = createMemo(() => {
+    if (!viewerSearchOpen() || editing() || !canSearchCurrentFile()) {
+      return searchLines([], "", {
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+    }
+    return searchLines(contentLines(), viewerSearchQuery(), {
+      caseSensitive: viewerSearchCaseSensitive(),
+      wholeWord: viewerSearchWholeWord(),
+      useRegex: viewerSearchRegex(),
+    });
+  });
+
+  const activeMatch = createMemo(() => {
+    const list = viewerSearchResult().matches;
+    if (list.length === 0) return null;
+    const idx = activeMatchIdx();
+    return list[idx >= 0 && idx < list.length ? idx : 0] ?? null;
+  });
+
+  // Reset active match cursor when search parameters or file content change
+  createEffect(
+    on(
+      () => [
+        viewerSearchQuery(),
+        viewerSearchCaseSensitive(),
+        viewerSearchWholeWord(),
+        viewerSearchRegex(),
+        contentLines(),
+      ],
+      () => {
+        setActiveMatchIdx(0);
+      }
+    )
+  );
+
+  // Scroll the active search match into view inside the viewer container only
+  createEffect(() => {
+    const open = viewerSearchOpen();
+    const isEdit = editing();
+    const match = activeMatch();
+    if (!open || isEdit || !match) return;
+    requestAnimationFrame(() => {
+      const scroller = viewerScrollRef;
+      if (!scroller) return;
+      const el = scroller.querySelector<HTMLElement>('[data-search-match-active="true"]');
+      if (!el) return;
+      const cRect = scroller.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+
+      const vMargin = Math.min(36, cRect.height / 4);
+      if (eRect.top < cRect.top + vMargin || eRect.bottom > cRect.bottom - vMargin) {
+        const targetTop =
+          scroller.scrollTop + (eRect.top - cRect.top) - (cRect.height - eRect.height) / 2;
+        scroller.scrollTop = Math.max(0, targetTop);
+      }
+
+      const hLeftPad = 60;
+      const hRightPad = 24;
+      if (eRect.left < cRect.left + hLeftPad) {
+        const targetLeft = scroller.scrollLeft + (eRect.left - cRect.left) - hLeftPad;
+        scroller.scrollLeft = Math.max(0, targetLeft);
+      } else if (eRect.right > cRect.right - hRightPad) {
+        const targetLeft = scroller.scrollLeft + (eRect.right - cRect.right) + hRightPad;
+        scroller.scrollLeft = Math.max(0, targetLeft);
+      }
+    });
+  });
+
+  const openViewerSearch = () => {
+    if (editing() || !canSearchCurrentFile()) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && viewerScrollRef) {
+      const anchor = sel.anchorNode;
+      const focus = sel.focusNode;
+      if (
+        anchor &&
+        focus &&
+        viewerScrollRef.contains(anchor) &&
+        viewerScrollRef.contains(focus)
+      ) {
+        const text = sel.toString();
+        if (text.length > 0 && text.length <= 200 && !text.includes("\n") && !text.includes("\r")) {
+          setViewerSearchQuery(text);
+        }
+      }
+    }
+    setViewerSearchOpen(true);
+    requestAnimationFrame(() => {
+      viewerSearchInputRef?.focus();
+      viewerSearchInputRef?.select();
+    });
+  };
+
+  const closeViewerSearch = () => {
+    setViewerSearchOpen(false);
+  };
+
+  const toggleViewerSearch = () => {
+    if (viewerSearchOpen()) {
+      closeViewerSearch();
+    } else {
+      openViewerSearch();
+    }
+  };
+
+  const jumpToMatch = (delta: 1 | -1) => {
+    const count = viewerSearchResult().matches.length;
+    if (count === 0) return;
+    setActiveMatchIdx((prev) => {
+      const cur = prev >= 0 && prev < count ? prev : 0;
+      return (cur + delta + count) % count;
+    });
+  };
 
   const statusDotColor = (st: "conflicted" | "staged" | "unstaged" | "untracked") => {
     switch (st) {
@@ -1080,6 +1276,23 @@ export function FilesView() {
                           <span>{t("blame")}</span>
                         </button>
                       </Show>
+                      <Show when={fileData() && !fileData()!.isBinary}>
+                        <button
+                          type="button"
+                          class={`glass-btn !p-1.5 ${
+                            viewerSearchOpen() ? "!border-[var(--accent)]" : ""
+                          }`}
+                          style={
+                            viewerSearchOpen()
+                              ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                              : undefined
+                          }
+                          title={`${t("filesFindInFile")} (${MOD_KEY_LABEL}F)`}
+                          onClick={toggleViewerSearch}
+                        >
+                          <Search size={12.5} />
+                        </button>
+                      </Show>
                       <Show when={fileData() && !fileData()!.isBinary && fileData()!.content}>
                         <button
                           type="button"
@@ -1297,32 +1510,232 @@ export function FilesView() {
                         <Show
                           when={editing()}
                           fallback={
-                            <div
-                              class="glass-content h-full overflow-auto rounded-xl font-mono select-text"
-                              style={{ "font-size": `${prefs().fontSize}px` }}
-                            >
-                              <table class="w-full border-collapse">
-                                <tbody>
-                                  <For each={contentLines()}>
-                                    {(line, idx) => (
-                                      <tr class="hover:bg-black/5 dark:hover:bg-white/5">
-                                        <td
-                                          class="w-12 border-r px-2 text-right opacity-45 select-none align-top"
-                                          style={{ "border-color": "var(--divider)" }}
-                                        >
-                                          {idx() + 1}
-                                        </td>
-                                        <td class="whitespace-pre pl-3 pr-4 text-[var(--text-primary)]">
-                                          <HighlightedLine
-                                            tokens={highlightedLines()[idx()]}
-                                            fallback={line}
-                                          />
-                                        </td>
-                                      </tr>
-                                    )}
-                                  </For>
-                                </tbody>
-                              </table>
+                            <div class="glass-content flex h-full flex-col overflow-hidden rounded-xl">
+                              <Show when={viewerSearchOpen()}>
+                                <div
+                                  class="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2.5 py-1.5"
+                                  style={{
+                                    "border-color": "var(--divider)",
+                                    background: "var(--glass-bg-subtle)",
+                                  }}
+                                >
+                                  <div class="relative flex min-w-[200px] flex-1 max-w-[360px] items-center">
+                                    <Search
+                                      size={12}
+                                      class="pointer-events-none absolute left-2 opacity-50"
+                                    />
+                                    <input
+                                      ref={(el) => {
+                                        viewerSearchInputRef = el;
+                                      }}
+                                      class={`glass-input w-full !py-1 !pl-7 text-[12px] ${
+                                        viewerSearchQuery().length > 0 ? "!pr-6" : "!pr-2"
+                                      } ${
+                                        viewerSearchResult().invalidRegex
+                                          ? "!border-[var(--danger)]"
+                                          : ""
+                                      }`}
+                                      placeholder={t("filesFindPlaceholder")}
+                                      autocomplete="off"
+                                      autocapitalize="off"
+                                      spellcheck={false}
+                                      autocorrect="off"
+                                      value={viewerSearchQuery()}
+                                      onInput={(e) => setViewerSearchQuery(e.currentTarget.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          jumpToMatch(e.shiftKey ? -1 : 1);
+                                        } else if (e.key === "Escape") {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          closeViewerSearch();
+                                        }
+                                      }}
+                                    />
+                                    <Show when={viewerSearchQuery().length > 0}>
+                                      <button
+                                        type="button"
+                                        class="absolute right-1.5 rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                                        title={t("clearSearch")}
+                                        onClick={() => {
+                                          setViewerSearchQuery("");
+                                          viewerSearchInputRef?.focus();
+                                        }}
+                                      >
+                                        <X size={11} />
+                                      </button>
+                                    </Show>
+                                  </div>
+
+                                  <div class="flex shrink-0 items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      class={`glass-btn !p-1 ${
+                                        viewerSearchCaseSensitive()
+                                          ? "!border-[var(--accent)]"
+                                          : ""
+                                      }`}
+                                      style={
+                                        viewerSearchCaseSensitive()
+                                          ? {
+                                              background: "var(--accent-soft)",
+                                              color: "var(--accent)",
+                                            }
+                                          : undefined
+                                      }
+                                      title={t("filesSearchCaseSensitive")}
+                                      onClick={() => {
+                                        setViewerSearchCaseSensitive((v) => !v);
+                                        viewerSearchInputRef?.focus();
+                                      }}
+                                    >
+                                      <CaseSensitive size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class={`glass-btn !p-1 ${
+                                        viewerSearchWholeWord()
+                                          ? "!border-[var(--accent)]"
+                                          : ""
+                                      }`}
+                                      style={
+                                        viewerSearchWholeWord()
+                                          ? {
+                                              background: "var(--accent-soft)",
+                                              color: "var(--accent)",
+                                            }
+                                          : undefined
+                                      }
+                                      title={t("filesSearchWholeWord")}
+                                      onClick={() => {
+                                        setViewerSearchWholeWord((v) => !v);
+                                        viewerSearchInputRef?.focus();
+                                      }}
+                                    >
+                                      <WholeWord size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class={`glass-btn !p-1 ${
+                                        viewerSearchRegex() ? "!border-[var(--accent)]" : ""
+                                      }`}
+                                      style={
+                                        viewerSearchRegex()
+                                          ? {
+                                              background: "var(--accent-soft)",
+                                              color: "var(--accent)",
+                                            }
+                                          : undefined
+                                      }
+                                      title={t("filesSearchRegex")}
+                                      onClick={() => {
+                                        setViewerSearchRegex((v) => !v);
+                                        viewerSearchInputRef?.focus();
+                                      }}
+                                    >
+                                      <Regex size={13} />
+                                    </button>
+                                  </div>
+
+                                  <Show when={viewerSearchQuery().length > 0}>
+                                    <span
+                                      class="shrink-0 px-1 text-[11px] font-mono tabular-nums"
+                                      style={{
+                                        color: viewerSearchResult().invalidRegex
+                                          ? "var(--danger)"
+                                          : viewerSearchResult().matches.length === 0
+                                          ? "var(--warning)"
+                                          : "var(--text-muted)",
+                                      }}
+                                    >
+                                      {viewerSearchResult().invalidRegex
+                                        ? t("filesSearchInvalidRegex")
+                                        : viewerSearchResult().matches.length === 0
+                                        ? t("filesSearchNoResults")
+                                        : `${(activeMatch()?.index ?? 0) + 1} / ${viewerSearchResult().matches.length}${viewerSearchResult().capped ? "+" : ""}`}
+                                    </span>
+                                  </Show>
+
+                                  <div class="ml-auto flex shrink-0 items-center gap-0.5">
+                                    <button
+                                      type="button"
+                                      class="glass-btn !p-1"
+                                      disabled={viewerSearchResult().matches.length === 0}
+                                      title={`${t("filesSearchPrev")} (Shift+Enter)`}
+                                      onClick={() => jumpToMatch(-1)}
+                                    >
+                                      <ChevronUp size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="glass-btn !p-1"
+                                      disabled={viewerSearchResult().matches.length === 0}
+                                      title={`${t("filesSearchNext")} (Enter)`}
+                                      onClick={() => jumpToMatch(1)}
+                                    >
+                                      <ChevronDown size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      class="glass-btn !p-1"
+                                      title={`${t("close")} (Esc)`}
+                                      onClick={closeViewerSearch}
+                                    >
+                                      <X size={13} />
+                                    </button>
+                                  </div>
+                                </div>
+                              </Show>
+                              <div
+                                ref={(el) => {
+                                  viewerScrollRef = el;
+                                }}
+                                class="min-h-0 flex-1 overflow-auto font-mono select-text"
+                                style={{ "font-size": `${prefs().fontSize}px` }}
+                              >
+                                <table class="w-full border-collapse">
+                                  <tbody>
+                                    <For each={contentLines()}>
+                                      {(line, idx) => {
+                                        const lineMatches = () =>
+                                          viewerSearchResult().byLine.get(idx());
+                                        const isActiveMatchLine = () =>
+                                          activeMatch()?.lineIdx === idx();
+                                        return (
+                                          <tr
+                                            class={
+                                              isActiveMatchLine()
+                                                ? "code-search-line-active"
+                                                : "hover:bg-black/5 dark:hover:bg-white/5"
+                                            }
+                                          >
+                                            <td
+                                              class="w-12 border-r px-2 text-right opacity-45 select-none align-top"
+                                              style={{ "border-color": "var(--divider)" }}
+                                            >
+                                              {idx() + 1}
+                                            </td>
+                                            <td class="whitespace-pre pl-3 pr-4 text-[var(--text-primary)]">
+                                              <HighlightedLine
+                                                tokens={highlightedLines()[idx()]}
+                                                fallback={line}
+                                                searchMatches={lineMatches()}
+                                                activeSearchMatchIndex={
+                                                  isActiveMatchLine()
+                                                    ? activeMatch()?.index
+                                                    : undefined
+                                                }
+                                              />
+                                            </td>
+                                          </tr>
+                                        );
+                                      }}
+                                    </For>
+                                  </tbody>
+                                </table>
+                              </div>
                             </div>
                           }
                         >

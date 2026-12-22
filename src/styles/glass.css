@@ -1412,6 +1412,22 @@ body.is-resizing-row * {
   opacity: 0.94;
 }
 
+/* Read-only file viewer content search highlights (mirrors CodeMirror .cm-searchMatch) */
+.code-search-match {
+  background-color: rgba(245, 158, 11, 0.28);
+  outline: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 2px;
+}
+
+.code-search-match-active {
+  background-color: rgba(245, 158, 11, 0.52);
+  outline: 1px solid var(--warning);
+}
+
+.code-search-line-active {
+  background-color: rgba(128, 128, 128, 0.08);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chevron-rot,
   .glass-select-chevron {
