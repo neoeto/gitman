@@ -3,6 +3,7 @@ pub mod config;
 pub mod error;
 pub mod git;
 pub mod state;
+pub mod terminal;
 pub mod window;
 
 use state::AppState;
@@ -58,6 +59,11 @@ pub fn run() {
             commands::workspace::load_background_image,
             commands::workspace::get_git_command_logs,
             commands::workspace::clear_git_command_logs,
+            // Terminal
+            commands::terminal::terminal_create,
+            commands::terminal::terminal_write,
+            commands::terminal::terminal_resize,
+            commands::terminal::terminal_close,
             // Status, staging, diff, commit
             commands::status::get_status,
             commands::status::stage_files,
@@ -150,6 +156,12 @@ pub fn run() {
             commands::rebase::get_bisect_state,
             commands::rebase::bisect_action,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running GitMan");
+        .build(tauri::generate_context!())
+        .expect("error while building GitMan")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let state = app_handle.state::<AppState>();
+                state.terminal.kill_all();
+            }
+        });
 }

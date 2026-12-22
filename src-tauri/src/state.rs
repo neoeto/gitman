@@ -7,6 +7,7 @@ use crate::git::env::{
 use crate::git::locks::LockRegistry;
 use crate::git::runner::{GitCommandLog, GitRunner};
 use crate::git::watch::RepoWatcher;
+use crate::terminal::TerminalManager;
 use dashmap::DashMap;
 use lru::LruCache;
 use std::num::NonZeroUsize;
@@ -22,6 +23,7 @@ pub struct AppState {
     pub watcher: Mutex<Option<RepoWatcher>>,
     pub active_jobs: DashMap<String, CancellationToken>,
     pub cmd_log: Arc<GitCommandLog>,
+    pub terminal: TerminalManager,
 }
 
 impl AppState {
@@ -38,6 +40,7 @@ impl AppState {
             watcher: Mutex::new(None),
             active_jobs: DashMap::new(),
             cmd_log: Arc::new(GitCommandLog::new()),
+            terminal: TerminalManager::new(),
         })
     }
 

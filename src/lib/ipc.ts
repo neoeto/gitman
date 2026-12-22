@@ -42,6 +42,7 @@ import type {
   StashItem,
   SubmoduleInfo,
   TabEntry,
+  TerminalSessionInfo,
   WorkingFileContent,
   WorkspaceConfig,
   WorktreeInfo,
@@ -121,6 +122,39 @@ export const ipc = {
     }),
   getGitCommandLogs: () => invoke<GitLogEntry[]>("get_git_command_logs"),
   clearGitCommandLogs: () => invoke<void>("clear_git_command_logs"),
+
+  // Terminal (PTY)
+  terminalCreate: (
+    sessionId: string,
+    cwd: string | null,
+    cols: number,
+    rows: number,
+    onOutput: (chunk: Uint8Array) => void
+  ) => {
+    const ch = new Channel<ArrayBuffer | Uint8Array | number[]>();
+    ch.onmessage = (raw) => {
+      if (raw instanceof ArrayBuffer) {
+        onOutput(new Uint8Array(raw));
+      } else if (raw instanceof Uint8Array) {
+        onOutput(raw);
+      } else if (Array.isArray(raw)) {
+        onOutput(new Uint8Array(raw));
+      }
+    };
+    return invoke<TerminalSessionInfo>("terminal_create", {
+      sessionId,
+      cwd,
+      cols,
+      rows,
+      onOutput: ch,
+    });
+  },
+  terminalWrite: (sessionId: string, data: string) =>
+    invoke<void>("terminal_write", { sessionId, data }),
+  terminalResize: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("terminal_resize", { sessionId, cols, rows }),
+  terminalClose: (sessionId: string) =>
+    invoke<void>("terminal_close", { sessionId }),
 
   // Status & staging
   getStatus: (repoPath: string) => invoke<RepoStatus>("get_status", { repoPath }),

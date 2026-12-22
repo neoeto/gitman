@@ -15,6 +15,7 @@ export interface LayoutState {
   conflictPaneWeights: [number, number, number];
   diffSplitRatio: number;
   consoleHeight: number;
+  terminalHeight: number;
   favoritesCollapsed: boolean;
   ungroupedCollapsed: boolean;
 }
@@ -32,6 +33,7 @@ export const LAYOUT_LIMITS = {
   conflictBaseDrawerRatio: { min: 0.12, max: 0.65 },
   diffSplitRatio: { min: 0.2, max: 0.8 },
   consoleHeight: { min: 130, max: 460 },
+  terminalHeight: { min: 140, max: 640 },
 } as const;
 
 export const DEFAULT_LAYOUT: LayoutState = {
@@ -49,6 +51,7 @@ export const DEFAULT_LAYOUT: LayoutState = {
   conflictPaneWeights: [1, 1.15, 1],
   diffSplitRatio: 0.5,
   consoleHeight: 210,
+  terminalHeight: 260,
   favoritesCollapsed: false,
   ungroupedCollapsed: false,
 };
@@ -146,6 +149,7 @@ function sanitizeLayout(raw: unknown): LayoutState {
     conflictPaneWeights: sanitizePaneWeights(obj.conflictPaneWeights),
     diffSplitRatio: numOr("diffSplitRatio", DEFAULT_LAYOUT.diffSplitRatio),
     consoleHeight: numOr("consoleHeight", DEFAULT_LAYOUT.consoleHeight),
+    terminalHeight: numOr("terminalHeight", DEFAULT_LAYOUT.terminalHeight),
     favoritesCollapsed:
       typeof obj.favoritesCollapsed === "boolean"
         ? obj.favoritesCollapsed
@@ -186,6 +190,7 @@ export function persistLayout() {
       conflictPaneWeights: [...layout.conflictPaneWeights] as [number, number, number],
       diffSplitRatio: layout.diffSplitRatio,
       consoleHeight: layout.consoleHeight,
+      terminalHeight: layout.terminalHeight,
       favoritesCollapsed: layout.favoritesCollapsed,
       ungroupedCollapsed: layout.ungroupedCollapsed,
     };

@@ -24,6 +24,7 @@ import {
   setRemotesModal,
   setSettingsOpen,
   t,
+  toggleTerminal,
   updatePrefs,
 } from "@/stores/appStore";
 import { resetAllLayout } from "@/stores/layoutStore";
@@ -168,6 +169,7 @@ export function CommandPalette() {
           notify("info", t("layoutResetDone"));
         },
       },
+      { id: "a-terminal", label: t("cmdToggleTerminal"), group: "View", shortcut: "⌘`", run: () => toggleTerminal() },
       { id: "a-settings", label: t("cmdOpenSettings"), group: "App", run: () => setSettingsOpen(true) },
     ];
     const gMap = new Map(groups().map((g) => [g.id, g]));

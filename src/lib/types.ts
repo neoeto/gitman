@@ -101,6 +101,17 @@ export interface GitEnvInfo {
   pathEnv: string;
 }
 
+export interface TerminalSessionInfo {
+  id: string;
+  cwd: string;
+  shell: string;
+}
+
+export interface TerminalExitEvent {
+  sessionId: string;
+  exitCode: number | null;
+}
+
 export interface StatusEntry {
   path: string;
   origPath?: string;

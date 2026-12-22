@@ -36,6 +36,8 @@ import {
   setDiffMaximized,
   sidebarCollapsed,
   t,
+  terminalMaximized,
+  terminalOpen,
   workspaceReady,
 } from "@/stores/appStore";
 import { TitleBar } from "@/components/layout/TitleBar";
@@ -63,6 +65,7 @@ import { SettingsModal } from "@/components/common/SettingsModal";
 import { DialogHost } from "@/components/common/DialogModal";
 import { AuthHost } from "@/components/common/AuthModal";
 import { GitConsoleDrawer } from "@/components/common/GitConsoleDrawer";
+import { TerminalDrawer } from "@/components/common/TerminalDrawer";
 import { ToastHost } from "@/components/common/Toast";
 import {
   clampNumber,
@@ -223,7 +226,12 @@ export default function App() {
 
       <TitleBar />
 
-      <div ref={workspaceRowRef} class="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={workspaceRowRef}
+        class={`relative z-10 flex min-h-0 flex-1 overflow-hidden ${
+          terminalOpen() && terminalMaximized() ? "hidden" : ""
+        }`}
+      >
         <div
           class={`sidebar-shell flex h-full ${
             sidebarPhase() === "opening"
@@ -401,6 +409,7 @@ export default function App() {
       </div>
 
       <GitConsoleDrawer />
+      <TerminalDrawer />
 
       <StatusBar />
 

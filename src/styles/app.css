@@ -134,3 +134,17 @@
   width: 0;
   height: 0;
 }
+
+/* Integrated Terminal (xterm.js) transparency & alignment with Liquid Glass panels */
+.terminal-host .xterm {
+  height: 100%;
+}
+
+.terminal-host .xterm-viewport {
+  background-color: transparent !important;
+  scrollbar-width: thin;
+}
+
+.terminal-host .xterm-screen {
+  background-color: transparent !important;
+}

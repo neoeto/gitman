@@ -164,13 +164,29 @@ export const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false);
 export const [conflictMaximized, setConflictMaximized] = createSignal(false);
 export const [diffMaximized, setDiffMaximized] = createSignal(false);
 export const [consoleOpen, setConsoleOpen] = createSignal(false);
+export const [terminalOpen, setTerminalOpen] = createSignal(false);
+export const [terminalMaximized, setTerminalMaximized] = createSignal(false);
 export const [gitLogs, setGitLogs] = createSignal<GitLogEntry[]>([]);
 export const [consoleUnreadErrors, setConsoleUnreadErrors] = createSignal(0);
 
 export function toggleGitConsole() {
   const next = !consoleOpen();
   setConsoleOpen(next);
-  if (next) setConsoleUnreadErrors(0);
+  if (next) {
+    setConsoleUnreadErrors(0);
+    setTerminalOpen(false);
+    setTerminalMaximized(false);
+  }
+}
+
+export function toggleTerminal() {
+  const next = !terminalOpen();
+  setTerminalOpen(next);
+  if (next) {
+    setConsoleOpen(false);
+  } else {
+    setTerminalMaximized(false);
+  }
 }
 
 export async function clearGitLogs() {
@@ -440,7 +456,8 @@ export async function initApp() {
           targetEl.tagName === "TEXTAREA" ||
           targetEl.tagName === "SELECT" ||
           targetEl.isContentEditable ||
-          !!targetEl.closest(".cm-editor"));
+          !!targetEl.closest(".cm-editor") ||
+          !!targetEl.closest(".xterm"));
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -454,6 +471,9 @@ export async function initApp() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
         toggleGitConsole();
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "`") {
+        e.preventDefault();
+        toggleTerminal();
       } else if (
         (e.metaKey || e.ctrlKey) &&
         !e.shiftKey &&
@@ -510,6 +530,9 @@ export async function initApp() {
         setBlameTarget(null);
         setFileHistoryTarget(null);
         setStashPreviewTarget(null);
+        if (!hasOpenModal && isEditableTarget && targetEl?.closest(".xterm")) {
+          return;
+        }
         if (!hasOpenModal && conflictMaximized()) {
           e.preventDefault();
           setConflictMaximized(false);

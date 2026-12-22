@@ -4,5 +4,6 @@ pub mod rebase;
 pub mod refs;
 pub mod status;
 pub mod submodule;
+pub mod terminal;
 pub mod workspace;
 pub mod worktree;

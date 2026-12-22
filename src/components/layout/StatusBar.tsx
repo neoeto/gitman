@@ -1,5 +1,5 @@
 import { createSignal, Show } from "solid-js";
-import { GitCompareArrows, Loader2, Sparkles, Terminal, X } from "lucide-solid";
+import { GitCompareArrows, Loader2, SquareTerminal, Terminal, X } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
 import {
   activeRepoPath,
@@ -8,11 +8,12 @@ import {
   consoleUnreadErrors,
   gitEnv,
   openCompareWithRemote,
-  prefs,
   repoStatus,
   resolveRemoteRefForLocal,
   t,
+  terminalOpen,
   toggleGitConsole,
+  toggleTerminal,
 } from "@/stores/appStore";
 import {
   ContextMenu,
@@ -133,14 +134,20 @@ export function StatusBar() {
             </span>
           </Show>
         </button>
-        <span class="flex items-center gap-1">
-          <Sparkles size={10} style={{ color: prefs().glassMode === "liquid" ? "var(--accent)" : undefined }} />
-          {prefs().glassMode === "liquid"
-            ? t("glassLiquid")
-            : prefs().glassMode === "frosted"
-            ? t("glassFrosted")
-            : t("glassSolid")}
-        </span>
+        <button
+          type="button"
+          class="flex items-center gap-1 rounded px-1.5 py-[1px] transition-colors cursor-pointer hover:bg-black/5 dark:hover:bg-white/10"
+          style={
+            terminalOpen()
+              ? { background: "var(--accent-soft)", color: "var(--accent)" }
+              : undefined
+          }
+          title={t("terminalHint")}
+          onClick={toggleTerminal}
+        >
+          <SquareTerminal size={10.5} />
+          <span>{t("terminal")}</span>
+        </button>
         <Show when={gitEnv()}>
           <span class="font-mono opacity-80">{gitEnv()?.version.replace("git version ", "git ")}</span>
         </Show>
