@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, untrack } from "solid-js";
 import {
   Check,
   FolderGit2,
@@ -61,16 +61,19 @@ export function ScanReposModal() {
   const [newGroupColor, setNewGroupColor] = createSignal<RepoGroupColor>("sky");
 
   // Sync default group when modal opens
-  createEffect(() => {
-    if (!scanModalOpen()) return;
-    const defGid = scanModalDefaultGroupId();
-    if (defGid && groups().some((g) => g.id === defGid)) {
-      setGroupMode("existing");
-      setTargetGroupId(defGid);
-    } else if (groups().length > 0 && !targetGroupId()) {
-      setTargetGroupId(groups()[0].id);
-    }
-  });
+  createEffect(
+    on(scanModalOpen, (isOpen) => {
+      if (!isOpen) return;
+      const defGid = untrack(scanModalDefaultGroupId);
+      const allGroups = untrack(groups);
+      if (defGid && allGroups.some((g) => g.id === defGid)) {
+        setGroupMode("existing");
+        setTargetGroupId(defGid);
+      } else if (allGroups.length > 0 && !untrack(targetGroupId)) {
+        setTargetGroupId(allGroups[0].id);
+      }
+    })
+  );
 
   const depthOptions = createMemo<GlassSelectOption[]>(() => [
     { value: "1", label: `1 ${t("scanDepthLayer")}` },

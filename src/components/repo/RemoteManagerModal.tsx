@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show, untrack } from "solid-js";
 import {
   Check,
   Copy,
@@ -60,38 +60,40 @@ export function RemoteManagerModal() {
     setConfirmDelete(null);
   };
 
-  createEffect(() => {
-    const state = remotesModal();
-    if (!state) {
-      resetForms();
-      return;
-    }
-    const p = activeRepoPath();
-    if (p) {
-      void refreshRefsAndStashes(p);
-    }
-    if (state.mode === "add") {
-      setEditingName(null);
-      setConfirmDelete(null);
-      setAdding(true);
-      const hasOrigin = remotes().some((r) => r.name === "origin");
-      setNewName(hasOrigin ? "" : "origin");
-      setNewUrl("");
-      setNewPushUrl("");
-    } else if (state.mode === "edit") {
-      const target = remotes().find((r) => r.name === state.remoteName);
-      if (target) {
-        startEdit(target);
+  createEffect(
+    on(remotesModal, (state) => {
+      if (!state) {
+        resetForms();
+        return;
+      }
+      const p = untrack(activeRepoPath);
+      if (p) {
+        void refreshRefsAndStashes(p);
+      }
+      const currentRemotes = untrack(remotes);
+      if (state.mode === "add") {
+        setEditingName(null);
+        setConfirmDelete(null);
+        setAdding(true);
+        const hasOrigin = currentRemotes.some((r) => r.name === "origin");
+        setNewName(hasOrigin ? "" : "origin");
+        setNewUrl("");
+        setNewPushUrl("");
+      } else if (state.mode === "edit") {
+        const target = currentRemotes.find((r) => r.name === state.remoteName);
+        if (target) {
+          startEdit(target);
+        } else {
+          resetForms();
+        }
+      } else if (state.mode === "delete") {
+        resetForms();
+        setConfirmDelete(state.remoteName);
       } else {
         resetForms();
       }
-    } else if (state.mode === "delete") {
-      resetForms();
-      setConfirmDelete(state.remoteName);
-    } else {
-      resetForms();
-    }
-  });
+    })
+  );
 
   const handleClose = () => {
     if (submitting()) return;
@@ -234,8 +236,9 @@ export function RemoteManagerModal() {
                 onClick={() => {
                   setEditingName(null);
                   setConfirmDelete(null);
-                  setAdding((v) => !v);
-                  if (!adding() && !newName()) {
+                  const next = !adding();
+                  setAdding(next);
+                  if (next && !newName()) {
                     setNewName(hasOrigin() ? "" : "origin");
                   }
                 }}

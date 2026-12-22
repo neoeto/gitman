@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Check, ChevronRight, Search, X } from "lucide-solid";
 import { t } from "@/stores/appStore";
@@ -199,70 +199,78 @@ export function ContextMenu(props: ContextMenuProps) {
     </button>
   );
 
+  createEffect(
+    on(
+      () => props.open,
+      (isOpen) => {
+        setOpenSub(null);
+        setSubSearch("");
+        if (!isOpen) return;
+
+        let pointerListenerAttached = false;
+        const handlePointerDown = (e: PointerEvent) => {
+          const target = e.target as Node;
+          if (menuRef && menuRef.contains(target)) return;
+          if (subMenuRef && subMenuRef.contains(target)) return;
+          props.onClose();
+        };
+        const handleKeyDown = (e: KeyboardEvent) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onClose();
+          }
+        };
+        const handleDismiss = () => props.onClose();
+
+        const raf = requestAnimationFrame(() => {
+          window.addEventListener("pointerdown", handlePointerDown, true);
+          pointerListenerAttached = true;
+        });
+
+        window.addEventListener("keydown", handleKeyDown, true);
+        window.addEventListener("resize", handleDismiss);
+        window.addEventListener("blur", handleDismiss);
+
+        onCleanup(() => {
+          cancelAnimationFrame(raf);
+          if (pointerListenerAttached) {
+            window.removeEventListener("pointerdown", handlePointerDown, true);
+          }
+          window.removeEventListener("keydown", handleKeyDown, true);
+          window.removeEventListener("resize", handleDismiss);
+          window.removeEventListener("blur", handleDismiss);
+        });
+      }
+    )
+  );
+
   createEffect(() => {
-    if (!props.open) {
-      setOpenSub(null);
-      setSubSearch("");
-      return;
-    }
+    if (!props.open) return;
     const targetX = props.x;
     const targetY = props.y;
-
-    setOpenSub(null);
-    setSubSearch("");
     setPos({ left: targetX, top: targetY });
 
-    let pointerListenerAttached = false;
-    const handlePointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (menuRef && menuRef.contains(target)) return;
-      if (subMenuRef && subMenuRef.contains(target)) return;
-      props.onClose();
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        props.onClose();
-      }
-    };
-    const handleDismiss = () => props.onClose();
-
     const raf = requestAnimationFrame(() => {
-      if (menuRef) {
-        const rect = menuRef.getBoundingClientRect();
-        const pad = 8;
-        let left = targetX;
-        let top = targetY;
+      if (!menuRef) return;
+      const rect = menuRef.getBoundingClientRect();
+      const pad = 8;
+      let left = targetX;
+      let top = targetY;
 
-        if (left + rect.width > window.innerWidth - pad) {
-          left = Math.max(pad, window.innerWidth - rect.width - pad);
-        }
+      if (left + rect.width > window.innerWidth - pad) {
+        left = Math.max(pad, window.innerWidth - rect.width - pad);
+      }
+      if (top + rect.height > window.innerHeight - pad) {
+        top = Math.max(pad, targetY - rect.height);
         if (top + rect.height > window.innerHeight - pad) {
-          top = Math.max(pad, targetY - rect.height);
-          if (top + rect.height > window.innerHeight - pad) {
-            top = Math.max(pad, window.innerHeight - rect.height - pad);
-          }
+          top = Math.max(pad, window.innerHeight - rect.height - pad);
         }
-        setPos({ left, top });
       }
-      window.addEventListener("pointerdown", handlePointerDown, true);
-      pointerListenerAttached = true;
+      setPos({ left, top });
     });
 
-    window.addEventListener("keydown", handleKeyDown, true);
-    window.addEventListener("resize", handleDismiss);
-    window.addEventListener("blur", handleDismiss);
-
-    onCleanup(() => {
-      cancelAnimationFrame(raf);
-      if (pointerListenerAttached) {
-        window.removeEventListener("pointerdown", handlePointerDown, true);
-      }
-      window.removeEventListener("keydown", handleKeyDown, true);
-      window.removeEventListener("resize", handleDismiss);
-      window.removeEventListener("blur", handleDismiss);
-    });
+    onCleanup(() => cancelAnimationFrame(raf));
   });
 
   return (
