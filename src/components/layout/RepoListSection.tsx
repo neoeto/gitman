@@ -1117,7 +1117,7 @@ export function RepoListSection(props: RepoListSectionProps) {
               <div class="relative flex items-center">
                 <Search
                   size={11.5}
-                  class="pointer-events-none absolute left-2 text-[var(--text-muted)] opacity-75"
+                  class="pointer-events-none absolute left-2 text-[var(--text-muted)]"
                 />
                 <input
                   ref={searchInputRef}

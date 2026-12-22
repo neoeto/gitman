@@ -353,6 +353,31 @@
   --glass-pill-hover: rgba(51, 65, 85, 0.88);
 }
 
+/* Light theme scrim + denser glass + stronger text contrast when a custom background is active */
+:root[data-resolved-theme="light"][data-has-bg="true"] {
+  --app-bg-scrim: rgba(248, 250, 252, 0.42);
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --divider: rgba(15, 23, 42, 0.12);
+}
+
+:root[data-resolved-theme="light"][data-has-bg="true"]:not([data-glass="solid"]) {
+  --glass-bg: rgba(255, 255, 255, 0.74);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.68);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.88);
+  --glass-content-bg: rgba(255, 255, 255, 0.92);
+  --glass-pill-bg: rgba(255, 255, 255, 0.72);
+  --glass-pill-hover: rgba(255, 255, 255, 0.92);
+  --glass-border: rgba(255, 255, 255, 0.78);
+  --glass-blur: blur(14px) saturate(130%) brightness(1.06);
+  --glass-blur-heavy: blur(20px) saturate(135%) brightness(1.07);
+}
+
+:root[data-glass="frosted"][data-resolved-theme="light"][data-has-bg="true"] {
+  --glass-blur: blur(12px) saturate(125%) brightness(1.06);
+  --glass-blur-heavy: blur(16px) saturate(130%) brightness(1.07);
+}
+
 /* Dark theme scrim + denser glass when a custom background is active (prevents bright backgrounds from washing out UI) */
 :root[data-resolved-theme="dark"][data-has-bg="true"] {
   --app-bg-scrim: rgba(11, 17, 32, 0.48);
@@ -741,6 +766,11 @@
   padding: 6px 10px;
   outline: none;
   transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.glass-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.85;
 }
 
 .glass-input:focus {

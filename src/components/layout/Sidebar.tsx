@@ -146,7 +146,7 @@ function RefSectionSearchBar(props: {
       <div class="relative flex items-center">
         <Search
           size={11.5}
-          class="pointer-events-none absolute left-2 text-[var(--text-muted)] opacity-75"
+          class="pointer-events-none absolute left-2 text-[var(--text-muted)]"
         />
         <input
           ref={(el) => props.inputRef?.(el)}
