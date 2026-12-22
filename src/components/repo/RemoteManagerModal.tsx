@@ -21,7 +21,7 @@ import {
   refreshRefsAndStashes,
   remotes,
   remotesModal,
-  runWithProgress,
+  runRemoteWithAuth,
   setRemotesModal,
   t,
 } from "@/stores/appStore";
@@ -117,8 +117,8 @@ export function RemoteManagerModal() {
       setFetchAfterAdd(false);
       await refreshRefsAndStashes(p);
       if (shouldFetch) {
-        await runWithProgress(`${t("fetch")} ${name}`, (jobId, push) =>
-          ipc.fetchRemote(jobId, p, name, prefs().fetchPrune, push)
+        await runRemoteWithAuth(`${t("fetch")} ${name}`, url, (jobId, push, auth) =>
+          ipc.fetchRemote(jobId, p, name, prefs().fetchPrune, push, auth)
         );
       }
     } catch (err) {
@@ -177,11 +177,14 @@ export function RemoteManagerModal() {
     }
   };
 
-  const handleFetchOne = async (name: string) => {
+  const handleFetchOne = async (rem: RemoteInfo) => {
     const p = activeRepoPath();
     if (!p) return;
-    await runWithProgress(`${t("fetch")} ${name}`, (jobId, push) =>
-      ipc.fetchRemote(jobId, p, name, prefs().fetchPrune, push)
+    await runRemoteWithAuth(
+      `${t("fetch")} ${rem.name}`,
+      rem.fetchUrl || rem.pushUrl || undefined,
+      (jobId, push, auth) =>
+        ipc.fetchRemote(jobId, p, rem.name, prefs().fetchPrune, push, auth)
     );
   };
 
@@ -286,7 +289,7 @@ export function RemoteManagerModal() {
                     </label>
                     <input
                       class="glass-input w-full font-mono text-[12px]"
-                      placeholder="https://github.com/org/repo.git"
+                      placeholder={t("remoteUrlPlaceholder")}
                       autocomplete="off"
                       autocapitalize="off"
                       spellcheck={false}
@@ -418,7 +421,7 @@ export function RemoteManagerModal() {
                                 class="glass-btn !p-1.5 text-[11px]"
                                 title={t("fetchRemote")}
                                 disabled={submitting() || !!busyTask()}
-                                onClick={() => void handleFetchOne(rem.name)}
+                                onClick={() => void handleFetchOne(rem)}
                               >
                                 <RefreshCw size={12} />
                               </button>
@@ -540,6 +543,7 @@ export function RemoteManagerModal() {
                             </label>
                             <input
                               class="glass-input w-full font-mono text-[12px]"
+                              placeholder={t("remoteUrlPlaceholder")}
                               autocomplete="off"
                               autocapitalize="off"
                               spellcheck={false}

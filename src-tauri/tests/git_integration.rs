@@ -193,6 +193,16 @@ async fn remote_management_lifecycle() {
     assert!(list.iter().any(|r| r.name == "mirror"));
     assert!(!list.iter().any(|r| r.name == "upstream"));
 
+    // Add SSH SCP-style remote URL
+    add_remote(&runner, &repo, "ssh-origin", "git@github.com:org/repo.git", None)
+        .await
+        .unwrap();
+    let list = list_remotes(&runner, &repo).await.unwrap();
+    let ssh_rem = list.iter().find(|r| r.name == "ssh-origin").unwrap();
+    assert_eq!(ssh_rem.fetch_url, "git@github.com:org/repo.git");
+    assert_eq!(ssh_rem.push_url, "git@github.com:org/repo.git");
+    remove_remote(&runner, &repo, "ssh-origin").await.unwrap();
+
     // Remove remote
     remove_remote(&runner, &repo, "mirror").await.unwrap();
     let list = list_remotes(&runner, &repo).await.unwrap();
