@@ -259,7 +259,11 @@ export function Sidebar() {
 
   const [sidebarMenu, setSidebarMenu] = createSignal<SidebarMenuState | null>(null);
 
-  const localRefs = createMemo(() => refs().filter((r) => r.kind === "local"));
+  const localRefs = createMemo(() =>
+    refs()
+      .filter((r) => r.kind === "local")
+      .sort((a, b) => Number(b.isHead) - Number(a.isHead))
+  );
   const remoteRefs = createMemo(() => refs().filter((r) => r.kind === "remote"));
   const tagRefs = createMemo(() => refs().filter((r) => r.kind === "tag"));
 
