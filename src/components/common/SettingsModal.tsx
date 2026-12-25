@@ -61,6 +61,12 @@ export function SettingsModal() {
   const isCustomImageActive = () =>
     prefs().backgroundKind === "image" && !!customBgImage();
 
+  const bgOpacity = () => prefs().backgroundOpacity ?? 100;
+  const bgOpacityPct = () =>
+    Math.max(0, Math.min(100, ((bgOpacity() - 20) / 80) * 100));
+  const bgBlur = () => prefs().backgroundBlur ?? 0;
+  const bgBlurPct = () => Math.max(0, Math.min(100, (bgBlur() / 24) * 100));
+
   return (
     <Show when={settingsOpen()}>
       <div
@@ -279,18 +285,22 @@ export function SettingsModal() {
               {/* Background Intensity & Blur sliders (visible when a background is active) */}
               <Show when={prefs().backgroundKind !== "default"}>
                 <div
-                  class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl px-3 py-2.5"
-                  style={{ background: "var(--glass-bg-subtle)" }}
+                  class={`glass-slider-group mt-3 grid gap-x-5 gap-y-2 rounded-xl px-3.5 py-2 ${
+                    prefs().backgroundKind === "solid"
+                      ? "grid-cols-1"
+                      : "grid-cols-1 sm:grid-cols-2"
+                  }`}
                 >
-                  <label class="flex items-center gap-2.5 text-[11.5px]">
+                  <label class="glass-slider-row flex min-w-0 items-center gap-2.5 text-[11.5px]">
                     <span class="shrink-0 text-[var(--text-secondary)]">{t("bgOpacity")}</span>
                     <input
                       type="range"
                       min={20}
                       max={100}
                       step={5}
-                      class="flex-1 accent-[var(--accent)] cursor-pointer"
-                      value={prefs().backgroundOpacity ?? 100}
+                      class="glass-slider flex-1"
+                      style={{ "--slider-pct": `${bgOpacityPct()}%` }}
+                      value={bgOpacity()}
                       onInput={(e) =>
                         previewPrefs({ backgroundOpacity: Number(e.currentTarget.value) })
                       }
@@ -298,21 +308,22 @@ export function SettingsModal() {
                         void updatePrefs({ backgroundOpacity: Number(e.currentTarget.value) })
                       }
                     />
-                    <span class="w-8 text-right font-mono text-[11px] text-[var(--text-muted)]">
-                      {prefs().backgroundOpacity ?? 100}%
+                    <span class="glass-slider-value w-9 shrink-0 text-right font-mono text-[11px] text-[var(--text-muted)]">
+                      {bgOpacity()}%
                     </span>
                   </label>
 
                   <Show when={prefs().backgroundKind !== "solid"}>
-                    <label class="flex items-center gap-2.5 text-[11.5px]">
+                    <label class="glass-slider-row flex min-w-0 items-center gap-2.5 text-[11.5px]">
                       <span class="shrink-0 text-[var(--text-secondary)]">{t("bgBlur")}</span>
                       <input
                         type="range"
                         min={0}
                         max={24}
                         step={1}
-                        class="flex-1 accent-[var(--accent)] cursor-pointer"
-                        value={prefs().backgroundBlur ?? 0}
+                        class="glass-slider flex-1"
+                        style={{ "--slider-pct": `${bgBlurPct()}%` }}
+                        value={bgBlur()}
                         onInput={(e) =>
                           previewPrefs({ backgroundBlur: Number(e.currentTarget.value) })
                         }
@@ -320,8 +331,8 @@ export function SettingsModal() {
                           void updatePrefs({ backgroundBlur: Number(e.currentTarget.value) })
                         }
                       />
-                      <span class="w-8 text-right font-mono text-[11px] text-[var(--text-muted)]">
-                        {prefs().backgroundBlur ?? 0}px
+                      <span class="glass-slider-value w-9 shrink-0 text-right font-mono text-[11px] text-[var(--text-muted)]">
+                        {bgBlur()}px
                       </span>
                     </label>
                   </Show>
