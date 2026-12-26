@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
 import { Boxes, X } from "lucide-solid";
 import { ipc } from "@/lib/ipc";
 import {
@@ -11,9 +11,15 @@ import {
 } from "@/stores/appStore";
 
 export function AddSubmoduleModal() {
+  let urlInputRef: HTMLInputElement | undefined;
   const [url, setUrl] = createSignal("");
   const [path, setPath] = createSignal("");
   const [branch, setBranch] = createSignal("");
+
+  createEffect(() => {
+    if (!addSubmoduleModalOpen()) return;
+    requestAnimationFrame(() => urlInputRef?.focus());
+  });
 
   const close = () => {
     setAddSubmoduleModalOpen(false);
@@ -65,6 +71,7 @@ export function AddSubmoduleModal() {
                 {t("submoduleUrlLabel")}
               </label>
               <input
+                ref={urlInputRef}
                 class="glass-input w-full text-[12px] font-mono"
                 placeholder={t("submoduleUrlPlaceholder")}
                 autocomplete="off"

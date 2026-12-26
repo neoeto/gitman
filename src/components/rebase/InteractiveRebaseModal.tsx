@@ -33,6 +33,7 @@ export function InteractiveRebaseModal() {
   const [dragIdx, setDragIdx] = createSignal<number | null>(null);
   const [dropIdx, setDropIdx] = createSignal<number | null>(null);
   let rowEls: (HTMLDivElement | undefined)[] = [];
+  let msgTextareaEls: Record<string, HTMLTextAreaElement | undefined> = {};
 
   createEffect(() => {
     const onto = rebaseModalOnto();
@@ -40,6 +41,7 @@ export function InteractiveRebaseModal() {
     if (!onto || !p) {
       setDragIdx(null);
       setDropIdx(null);
+      msgTextareaEls = {};
       return;
     }
 
@@ -119,6 +121,7 @@ export function InteractiveRebaseModal() {
   };
 
   const setAction = (idx: number, action: RebaseStep["action"]) => {
+    const targetOid = steps()[idx]?.oid;
     setSteps((prev) =>
       prev.map((s, i) => {
         if (i !== idx) return s;
@@ -128,6 +131,16 @@ export function InteractiveRebaseModal() {
         return { ...s, action };
       })
     );
+    if (targetOid && (action === "reword" || action === "squash")) {
+      requestAnimationFrame(() => {
+        const el = msgTextareaEls[targetOid];
+        if (!el) return;
+        el.focus();
+        if (action === "reword") {
+          el.select();
+        }
+      });
+    }
   };
 
   const setMsg = (idx: number, newMessage: string) => {
@@ -371,6 +384,9 @@ export function InteractiveRebaseModal() {
 
                         <Show when={step.action === "reword"}>
                           <textarea
+                            ref={(el) => {
+                              msgTextareaEls[step.oid] = el;
+                            }}
                             class="glass-input w-full resize-y !py-1.5 text-[11.5px] leading-relaxed font-mono"
                             rows={3}
                             disabled={running()}
@@ -386,6 +402,9 @@ export function InteractiveRebaseModal() {
 
                         <Show when={step.action === "squash"}>
                           <textarea
+                            ref={(el) => {
+                              msgTextareaEls[step.oid] = el;
+                            }}
                             class="glass-input w-full resize-y !py-1.5 text-[11.5px] leading-relaxed"
                             rows={2}
                             disabled={running()}

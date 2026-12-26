@@ -53,6 +53,7 @@ function isSshUrl(raw: string): boolean {
 }
 
 export function CloneModal() {
+  let urlInputRef: HTMLInputElement | undefined;
   const [url, setUrl] = createSignal("");
   const [parentDir, setParentDir] = createSignal(
     (() => {
@@ -82,6 +83,12 @@ export function CloneModal() {
   const [sshPassphrase, setSshPassphrase] = createSignal("");
   const [showPassphrase, setShowPassphrase] = createSignal(false);
   const [acceptNewHostKey, setAcceptNewHostKey] = createSignal(false);
+
+  // Auto-focus URL input when modal opens
+  createEffect(() => {
+    if (!cloneModalOpen()) return;
+    requestAnimationFrame(() => urlInputRef?.focus());
+  });
 
   // Auto-sync folder name and auth mode from URL
   createEffect(() => {
@@ -269,6 +276,7 @@ export function CloneModal() {
                 {t("cloneUrlLabel")}
               </label>
               <input
+                ref={urlInputRef}
                 class="glass-input w-full font-mono text-[12px]"
                 placeholder={t("cloneUrlPlaceholder")}
                 autocomplete="off"

@@ -37,6 +37,8 @@ const LAST_SCAN_DIR_KEY = "gitman:lastScanRootDir";
 type GroupAssignMode = "none" | "existing" | "new" | "autoFolder";
 
 export function ScanReposModal() {
+  let rootDirInputRef: HTMLInputElement | undefined;
+  let newGroupNameInputRef: HTMLInputElement | undefined;
   const [rootDir, setRootDir] = createSignal(
     (() => {
       try {
@@ -60,7 +62,7 @@ export function ScanReposModal() {
   const [newGroupName, setNewGroupName] = createSignal("");
   const [newGroupColor, setNewGroupColor] = createSignal<RepoGroupColor>("sky");
 
-  // Sync default group when modal opens
+  // Sync default group and auto-focus root dir input when modal opens
   createEffect(
     on(scanModalOpen, (isOpen) => {
       if (!isOpen) return;
@@ -72,7 +74,21 @@ export function ScanReposModal() {
       } else if (allGroups.length > 0 && !untrack(targetGroupId)) {
         setTargetGroupId(allGroups[0].id);
       }
+      requestAnimationFrame(() => rootDirInputRef?.focus());
     })
+  );
+
+  // Auto-focus new group name input when switching group assignment mode to "new"
+  createEffect(
+    on(
+      groupMode,
+      (mode) => {
+        if (untrack(scanModalOpen) && mode === "new") {
+          requestAnimationFrame(() => newGroupNameInputRef?.focus());
+        }
+      },
+      { defer: true }
+    )
   );
 
   const depthOptions = createMemo<GlassSelectOption[]>(() => [
@@ -301,6 +317,7 @@ export function ScanReposModal() {
           <div class="shrink-0 space-y-2 pb-3 border-b" style={{ "border-color": "var(--divider)" }}>
             <div class="flex items-center gap-1.5">
               <input
+                ref={rootDirInputRef}
                 class="glass-input flex-1 font-mono text-[12px]"
                 placeholder={t("scanRootDirPlaceholder")}
                 autocomplete="off"
@@ -512,6 +529,7 @@ export function ScanReposModal() {
 
               <Show when={groupMode() === "new"}>
                 <input
+                  ref={newGroupNameInputRef}
                   class="glass-input flex-1 min-w-[140px] !py-1 text-[11.5px]"
                   placeholder={t("groupNamePlaceholder")}
                   value={newGroupName()}

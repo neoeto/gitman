@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Command, FolderGit2, Layers, RefreshCw, Settings, Sparkles, Star } from "lucide-solid";
 import {
   activeRepoPath,
@@ -47,7 +47,13 @@ interface PaletteAction {
 }
 
 export function CommandPalette() {
+  let searchInputRef: HTMLInputElement | undefined;
   const [query, setQuery] = createSignal("");
+
+  createEffect(() => {
+    if (!paletteOpen()) return;
+    requestAnimationFrame(() => searchInputRef?.focus());
+  });
 
   const groupLabel = (group: PaletteGroupKind) => {
     switch (group) {
@@ -213,6 +219,7 @@ export function CommandPalette() {
           <div class="flex items-center gap-2 border-b px-3.5 py-2.5" style={{ "border-color": "var(--divider)" }}>
             <Command size={15} class="opacity-60" />
             <input
+              ref={searchInputRef}
               class="flex-1 bg-transparent outline-none text-[13.5px]"
               placeholder={t("cmdSearchPlaceholder")}
               autocomplete="off"

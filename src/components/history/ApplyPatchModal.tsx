@@ -12,6 +12,7 @@ interface ApplyPatchModalProps {
 }
 
 export function ApplyPatchModal(props: ApplyPatchModalProps) {
+  let patchPathInputRef: HTMLInputElement | undefined;
   const [patchPath, setPatchPath] = createSignal("");
   const [asCommits, setAsCommits] = createSignal(false);
   const [running, setRunning] = createSignal(false);
@@ -23,6 +24,7 @@ export function ApplyPatchModal(props: ApplyPatchModalProps) {
     }
     setPatchPath("");
     setAsCommits(false);
+    requestAnimationFrame(() => patchPathInputRef?.focus());
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !running()) {
@@ -94,6 +96,7 @@ export function ApplyPatchModal(props: ApplyPatchModalProps) {
               </label>
               <div class="flex gap-1.5">
                 <input
+                  ref={patchPathInputRef}
                   class="glass-input flex-1 font-mono text-[12px]"
                   placeholder={t("applyPatchFilePlaceholder")}
                   disabled={running()}

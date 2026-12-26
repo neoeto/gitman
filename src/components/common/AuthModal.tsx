@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Eye, EyeOff, FolderOpen, KeyRound, Lock, ShieldCheck, X } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -6,6 +6,9 @@ import { activeAuthPrompt, resolveAuthPrompt } from "@/stores/authStore";
 import { t } from "@/stores/appStore";
 
 export function AuthHost() {
+  let usernameInputRef: HTMLInputElement | undefined;
+  let passwordInputRef: HTMLInputElement | undefined;
+  let sshKeyInputRef: HTMLInputElement | undefined;
   const [mode, setMode] = createSignal<"https" | "ssh">("https");
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
@@ -42,6 +45,23 @@ export function AuthHost() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     onCleanup(() => window.removeEventListener("keydown", onKeyDown, true));
+  });
+
+  createEffect(() => {
+    const req = activeAuthPrompt();
+    if (!req) return;
+    const currentMode = mode();
+    requestAnimationFrame(() => {
+      if (currentMode === "https") {
+        if (untrack(username).trim()) {
+          passwordInputRef?.focus();
+        } else {
+          usernameInputRef?.focus();
+        }
+      } else {
+        sshKeyInputRef?.focus();
+      }
+    });
   });
 
   const pickSshKey = async () => {
@@ -168,6 +188,7 @@ export function AuthHost() {
                       </label>
                       <div class="flex gap-1.5">
                         <input
+                          ref={sshKeyInputRef}
                           class="glass-input flex-1 font-mono text-[12px]"
                           placeholder={t("authSshKeyPlaceholder")}
                           autocomplete="off"
@@ -243,6 +264,7 @@ export function AuthHost() {
                       {t("authUsernameLabel")}
                     </label>
                     <input
+                      ref={usernameInputRef}
                       class="glass-input w-full text-[12px]"
                       placeholder={t("authUsernamePlaceholder")}
                       autocomplete="off"
@@ -261,6 +283,7 @@ export function AuthHost() {
                     </label>
                     <div class="relative flex items-center">
                       <input
+                        ref={passwordInputRef}
                         type={showPassword() ? "text" : "password"}
                         class="glass-input w-full pr-8 font-mono text-[12px]"
                         placeholder={t("authPasswordPlaceholder")}

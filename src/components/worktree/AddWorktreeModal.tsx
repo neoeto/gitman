@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { Layers, X } from "lucide-solid";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ipc } from "@/lib/ipc";
@@ -16,12 +16,26 @@ import {
 } from "@/stores/appStore";
 
 export function AddWorktreeModal() {
+  let newBranchInputRef: HTMLInputElement | undefined;
+  let targetPathInputRef: HTMLInputElement | undefined;
   const [mode, setMode] = createSignal<"new" | "existing" | "detach">("new");
   const [branch, setBranch] = createSignal("");
   const [newBranch, setNewBranch] = createSignal("");
   const [targetPath, setTargetPath] = createSignal("");
   const [openAfter, setOpenAfter] = createSignal(true);
   const [submitting, setSubmitting] = createSignal(false);
+
+  createEffect(() => {
+    if (!addWtModalOpen()) return;
+    const currentMode = mode();
+    requestAnimationFrame(() => {
+      if (currentMode === "new") {
+        newBranchInputRef?.focus();
+      } else if (currentMode === "detach") {
+        targetPathInputRef?.focus();
+      }
+    });
+  });
 
   const localBranches = createMemo(() => refs().filter((r) => r.kind === "local"));
 
@@ -99,6 +113,7 @@ export function AddWorktreeModal() {
             <div>
               <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">{t("wtNewBranchName")}</label>
               <input
+                ref={newBranchInputRef}
                 class="glass-input w-full"
                 placeholder={t("newBranchNamePlaceholder")}
                 autocomplete="off"
@@ -138,6 +153,7 @@ export function AddWorktreeModal() {
             <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">{t("wtDirectoryLabel")}</label>
             <div class="flex gap-1.5">
               <input
+                ref={targetPathInputRef}
                 class="glass-input flex-1 font-mono text-[11.5px]"
                 placeholder={t("wtDirectoryPlaceholder")}
                 autocomplete="off"

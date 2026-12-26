@@ -215,6 +215,9 @@ export function Sidebar() {
   let localSearchInputRef: HTMLInputElement | undefined;
   let remoteSearchInputRef: HTMLInputElement | undefined;
   let tagSearchInputRef: HTMLInputElement | undefined;
+  let newBranchInputRef: HTMLInputElement | undefined;
+  let newTagInputRef: HTMLInputElement | undefined;
+  let newStashInputRef: HTMLInputElement | undefined;
 
   createEffect(() => {
     activeRepoPath();
@@ -1394,7 +1397,8 @@ export function Sidebar() {
                       setLocalSearchOpen(false);
                       setLocalSearchQuery("");
                     }
-                    setNewBranchName("");
+                    setNewBranchName((prev) => prev ?? "");
+                    requestAnimationFrame(() => newBranchInputRef?.focus());
                   }}
                   title={t("createBranch")}
                 >
@@ -1407,6 +1411,7 @@ export function Sidebar() {
                 <Show when={newBranchName() !== null}>
                   <div class="flex items-center gap-1 px-1 py-1">
                     <input
+                      ref={newBranchInputRef}
                       class="glass-input flex-1 !py-1 !px-2 text-[11.5px]"
                       placeholder="feature/..."
                       autocomplete="off"
@@ -1738,7 +1743,8 @@ export function Sidebar() {
                       setTagSearchOpen(false);
                       setTagSearchQuery("");
                     }
-                    setNewTagName("");
+                    setNewTagName((prev) => prev ?? "");
+                    requestAnimationFrame(() => newTagInputRef?.focus());
                   }}
                   title={t("createTag")}
                 >
@@ -1751,6 +1757,7 @@ export function Sidebar() {
                 <Show when={newTagName() !== null}>
                   <div class="px-1 py-1">
                     <input
+                      ref={newTagInputRef}
                       class="glass-input w-full !py-1 !px-2 text-[11.5px]"
                       placeholder="v1.0.0"
                       autocomplete="off"
@@ -1863,7 +1870,8 @@ export function Sidebar() {
                 onClick={(e) => {
                   e.stopPropagation();
                   setOpenStashes(true);
-                  setNewStashMsg("");
+                  setNewStashMsg((prev) => prev ?? "");
+                  requestAnimationFrame(() => newStashInputRef?.focus());
                 }}
                 title={t("saveStash")}
               >
@@ -1875,6 +1883,7 @@ export function Sidebar() {
                 <Show when={newStashMsg() !== null}>
                   <div class="px-1 py-1">
                     <input
+                      ref={newStashInputRef}
                       class="glass-input w-full !py-1 !px-2 text-[11.5px]"
                       placeholder={t("stashMessageInlinePlaceholder")}
                       autocomplete="off"

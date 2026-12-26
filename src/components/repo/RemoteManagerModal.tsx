@@ -27,6 +27,10 @@ import {
 } from "@/stores/appStore";
 
 export function RemoteManagerModal() {
+  let addNameInputRef: HTMLInputElement | undefined;
+  let addUrlInputRef: HTMLInputElement | undefined;
+  let editNameInputRef: HTMLInputElement | undefined;
+
   const [adding, setAdding] = createSignal(false);
   const [newName, setNewName] = createSignal("");
   const [newUrl, setNewUrl] = createSignal("");
@@ -94,6 +98,26 @@ export function RemoteManagerModal() {
       }
     })
   );
+
+  createEffect(() => {
+    if (!remotesModal() || !adding()) return;
+    const prefilledName = untrack(newName).trim();
+    requestAnimationFrame(() => {
+      if (prefilledName) {
+        addUrlInputRef?.focus();
+      } else {
+        addNameInputRef?.focus();
+      }
+    });
+  });
+
+  createEffect(() => {
+    if (!remotesModal() || !editingName()) return;
+    requestAnimationFrame(() => {
+      editNameInputRef?.focus();
+      editNameInputRef?.select();
+    });
+  });
 
   const handleClose = () => {
     if (submitting()) return;
@@ -272,6 +296,7 @@ export function RemoteManagerModal() {
                       {t("remoteName")}
                     </label>
                     <input
+                      ref={addNameInputRef}
                       class="glass-input w-full font-mono text-[12px]"
                       placeholder={hasOrigin() ? "upstream" : "origin"}
                       autocomplete="off"
@@ -291,6 +316,7 @@ export function RemoteManagerModal() {
                       {t("remoteFetchUrl")}
                     </label>
                     <input
+                      ref={addUrlInputRef}
                       class="glass-input w-full font-mono text-[12px]"
                       placeholder={t("remoteUrlPlaceholder")}
                       autocomplete="off"
@@ -527,6 +553,7 @@ export function RemoteManagerModal() {
                               {t("remoteName")}
                             </label>
                             <input
+                              ref={editNameInputRef}
                               class="glass-input w-full font-mono text-[12px]"
                               autocomplete="off"
                               autocapitalize="off"
