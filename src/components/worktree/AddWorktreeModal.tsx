@@ -134,6 +134,9 @@ export function AddWorktreeModal() {
               <label class="mb-1 block text-[11.5px] text-[var(--text-secondary)]">{t("wtBranchLabel")}</label>
               <GlassSelect
                 class="w-full"
+                searchable
+                searchPlaceholder={t("localBranchSearchPlaceholder")}
+                emptyText={t("noMatchingLocalBranches")}
                 placeholder={t("wtSelectBranchPlaceholder")}
                 value={branch()}
                 options={localBranches().map((b) => ({
