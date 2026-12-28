@@ -204,7 +204,8 @@ export function Sidebar() {
   const [newBranchName, setNewBranchName] = createSignal<string | null>(null);
   const [newTagName, setNewTagName] = createSignal<string | null>(null);
   const [newStashMsg, setNewStashMsg] = createSignal<string | null>(null);
-  const [stashFilter, setStashFilter] = createSignal("");
+  const [stashSearchOpen, setStashSearchOpen] = createSignal(false);
+  const [stashSearchQuery, setStashSearchQuery] = createSignal("");
   const [localSearchOpen, setLocalSearchOpen] = createSignal(false);
   const [localSearchQuery, setLocalSearchQuery] = createSignal("");
   const [remoteSearchOpen, setRemoteSearchOpen] = createSignal(false);
@@ -215,6 +216,7 @@ export function Sidebar() {
   let localSearchInputRef: HTMLInputElement | undefined;
   let remoteSearchInputRef: HTMLInputElement | undefined;
   let tagSearchInputRef: HTMLInputElement | undefined;
+  let stashSearchInputRef: HTMLInputElement | undefined;
   let newBranchInputRef: HTMLInputElement | undefined;
   let newTagInputRef: HTMLInputElement | undefined;
   let newStashInputRef: HTMLInputElement | undefined;
@@ -227,6 +229,8 @@ export function Sidebar() {
     setRemoteSearchQuery("");
     setTagSearchOpen(false);
     setTagSearchQuery("");
+    setStashSearchOpen(false);
+    setStashSearchQuery("");
   });
 
   const toggleRefSearch = (
@@ -247,7 +251,7 @@ export function Sidebar() {
   };
 
   const filteredStashes = createMemo(() => {
-    const q = stashFilter().trim().toLowerCase();
+    const q = stashSearchQuery().trim().toLowerCase();
     if (!q) return stashes();
     return stashes().filter(
       (s) => s.message.toLowerCase().includes(q) || s.refName.toLowerCase().includes(q)
@@ -1109,9 +1113,14 @@ export function Sidebar() {
   const handleSaveStash = async () => {
     const p = activeRepoPath();
     if (!p) return;
+    const msg = newStashMsg()?.trim() || null;
     try {
-      await ipc.saveStash(p, newStashMsg()?.trim() || null, true, false);
+      await ipc.saveStash(p, msg, true, false);
       setNewStashMsg(null);
+      const q = stashSearchQuery().trim().toLowerCase();
+      if (q && (!msg || !msg.toLowerCase().includes(q))) {
+        setStashSearchQuery("");
+      }
       notify("success", t("stashSaved"));
       await refreshAllActiveRepo();
     } catch (err) {
@@ -1861,22 +1870,56 @@ export function Sidebar() {
           {/* Stashes */}
           <div>
             <div class={sectionBtnClass} onClick={() => setOpenStashes((v) => !v)}>
-              <span class="flex items-center gap-1">
-                <ChevronRight size={12} class={`chevron-rot ${openStashes() ? "open" : ""}`} />
-                {t("stashes")} ({stashes().length})
+              <span class="flex items-center gap-1 min-w-0">
+                <ChevronRight size={12} class={`chevron-rot shrink-0 ${openStashes() ? "open" : ""}`} />
+                <span class="truncate">
+                  {t("stashes")} (
+                  {stashSearchQuery().trim().length > 0
+                    ? `${filteredStashes().length}/${stashes().length}`
+                    : stashes().length}
+                  )
+                </span>
               </span>
-              <button
-                class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOpenStashes(true);
-                  setNewStashMsg((prev) => prev ?? "");
-                  requestAnimationFrame(() => newStashInputRef?.focus());
-                }}
-                title={t("saveStash")}
-              >
-                <Plus size={12} />
-              </button>
+              <div class="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  class={`rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer ${
+                    stashSearchOpen() || stashSearchQuery().trim().length > 0
+                      ? "text-[var(--accent)]"
+                      : ""
+                  }`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleRefSearch(
+                      stashSearchOpen(),
+                      setStashSearchOpen,
+                      setStashSearchQuery,
+                      setOpenStashes,
+                      () => stashSearchInputRef?.focus()
+                    );
+                  }}
+                  title={t("searchStashes")}
+                >
+                  <Search size={11.5} />
+                </button>
+                <button
+                  type="button"
+                  class="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenStashes(true);
+                    if (stashSearchOpen() && !stashSearchQuery().trim()) {
+                      setStashSearchOpen(false);
+                      setStashSearchQuery("");
+                    }
+                    setNewStashMsg((prev) => prev ?? "");
+                    requestAnimationFrame(() => newStashInputRef?.focus());
+                  }}
+                  title={t("saveStash")}
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
             </div>
             <Show when={openStashes()}>
               <div class="accordion-enter mt-0.5 space-y-0.5">
@@ -1900,18 +1943,40 @@ export function Sidebar() {
                     />
                   </div>
                 </Show>
-                <Show when={stashes().length >= 3}>
-                  <div class="px-1 pb-1">
-                    <input
-                      class="glass-input w-full !py-0.5 !px-2 text-[11px]"
-                      placeholder={t("stashSearchPlaceholder")}
-                      autocomplete="off"
-                      autocapitalize="off"
-                      spellcheck={false}
-                      autocorrect="off"
-                      value={stashFilter()}
-                      onInput={(e) => setStashFilter(e.currentTarget.value)}
-                    />
+                <Show when={stashSearchOpen() || stashSearchQuery().length > 0}>
+                  <RefSectionSearchBar
+                    value={stashSearchQuery()}
+                    placeholder={t("stashSearchPlaceholder")}
+                    clearTitle={t("clearSearch")}
+                    inputRef={(el) => {
+                      stashSearchInputRef = el;
+                    }}
+                    onInput={(v) => setStashSearchQuery(v)}
+                    onClear={() => {
+                      setStashSearchQuery("");
+                      stashSearchInputRef?.focus();
+                    }}
+                    onClose={() => {
+                      setStashSearchOpen(false);
+                      setStashSearchQuery("");
+                    }}
+                  />
+                </Show>
+                <Show when={stashSearchQuery().trim().length > 0 && filteredStashes().length === 0}>
+                  <div class="rounded-lg px-2 py-2.5 text-center text-[11px] text-[var(--text-muted)]">
+                    <div>{t("noMatchingStashes")}</div>
+                    <button
+                      type="button"
+                      class="mt-1 text-[11px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                      onClick={() => {
+                        setStashSearchQuery("");
+                        setStashSearchOpen(true);
+                        requestAnimationFrame(() => stashSearchInputRef?.focus());
+                      }}
+                    >
+                      {t("clearSearch")}
+                    </button>
                   </div>
                 </Show>
                 <For each={filteredStashes()}>
@@ -1934,7 +1999,7 @@ export function Sidebar() {
                     >
                       <Archive size={12} class="shrink-0 opacity-70" />
                       <span class="truncate flex-1" title={st.message}>
-                        {st.refName}: {st.message}
+                        <HighlightMatch text={`${st.refName}: ${st.message}`} query={stashSearchQuery()} />
                       </span>
                       <button
                         class="hidden group-hover:inline text-[10px] px-1 rounded bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
