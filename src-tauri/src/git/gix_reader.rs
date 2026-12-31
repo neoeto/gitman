@@ -1,7 +1,7 @@
 use crate::error::{AppError, AppResult};
 use crate::git::graph::{GraphLayout, GraphRow, RawCommit, RefBadge};
 use crate::git::parse::{merge_compare_files, parse_unified_diff, CompareFileChange, ParsedDiff};
-use crate::git::runner::GitRunner;
+use crate::git::runner::{GitRunner, RunOptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -698,6 +698,234 @@ pub async fn get_compare_file_diff(
 
     let out = runner.run_args(repo_path, args).await?;
     Ok(parse_unified_diff(file_path, &out.stdout_str()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBranchDiffResult {
+    pub file_path: String,
+    pub branch_rev: String,
+    pub branch_oid: String,
+    pub branch_short_oid: String,
+    pub source: String,
+    pub reversed: bool,
+    pub exists_in_branch: bool,
+    pub exists_in_current: bool,
+    pub status: String,
+    pub diff: ParsedDiff,
+}
+
+async fn git_object_exists(runner: &GitRunner, repo_path: &Path, spec: String) -> AppResult<bool> {
+    let out = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec!["cat-file".into(), "-e".into(), spec],
+            allow_nonzero: true,
+            non_interactive: true,
+            ..Default::default()
+        })
+        .await?;
+    Ok(out.code == 0)
+}
+
+async fn resolve_optional_commit_oid(
+    runner: &GitRunner,
+    repo_path: &Path,
+    rev: &str,
+) -> AppResult<Option<String>> {
+    let out = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec!["rev-parse".into(), "--verify".into(), format!("{rev}^{{commit}}")],
+            allow_nonzero: true,
+            non_interactive: true,
+            ..Default::default()
+        })
+        .await?;
+    if out.code != 0 {
+        return Ok(None);
+    }
+    let oid = out.stdout_str().trim().to_string();
+    if oid.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(oid))
+    }
+}
+
+async fn empty_tree_oid(runner: &GitRunner, repo_path: &Path) -> AppResult<String> {
+    let out = runner
+        .run(RunOptions {
+            cwd: Some(repo_path),
+            args: vec!["hash-object".into(), "-t".into(), "tree".into(), "--stdin".into()],
+            stdin_bytes: Some(Vec::new()),
+            non_interactive: true,
+            ..Default::default()
+        })
+        .await?;
+    Ok(out.stdout_str().trim().to_string())
+}
+
+pub async fn get_file_branch_diff(
+    runner: &GitRunner,
+    repo_path: &Path,
+    file_path: &str,
+    branch_rev: &str,
+    source: &str,
+    reversed: bool,
+    ignore_whitespace: bool,
+    context_lines: u32,
+) -> AppResult<FileBranchDiffResult> {
+    let valid_branch = validate_rev_input(branch_rev)?;
+    let valid_path = validate_working_file_path(file_path, false)?;
+    let rel_slash = valid_path.replace('\\', "/");
+
+    let source_str = match source {
+        "workingTree" => "workingTree",
+        "head" => "head",
+        other => {
+            return Err(AppError::InvalidInput(format!(
+                "Unsupported file compare source: '{other}'"
+            )));
+        }
+    };
+
+    let branch_oid = resolve_optional_commit_oid(runner, repo_path, valid_branch)
+        .await?
+        .ok_or_else(|| AppError::Repo(format!("Cannot resolve branch '{valid_branch}'")))?;
+    let branch_short_oid: String = branch_oid.chars().take(7).collect();
+
+    let exists_in_branch =
+        git_object_exists(runner, repo_path, format!("{branch_oid}:{rel_slash}")).await?;
+
+    let (exists_in_current, head_oid) = if source_str == "workingTree" {
+        let full = repo_path.join(valid_path);
+        let exists = std::fs::symlink_metadata(&full)
+            .map(|m| !m.is_dir())
+            .unwrap_or(false);
+        (exists, None)
+    } else {
+        let h_oid = resolve_optional_commit_oid(runner, repo_path, "HEAD").await?;
+        let exists = match &h_oid {
+            Some(oid) => git_object_exists(runner, repo_path, format!("{oid}:{rel_slash}")).await?,
+            None => false,
+        };
+        (exists, h_oid)
+    };
+
+    if !exists_in_branch && !exists_in_current {
+        return Ok(FileBranchDiffResult {
+            file_path: rel_slash.clone(),
+            branch_rev: valid_branch.to_string(),
+            branch_oid,
+            branch_short_oid,
+            source: source_str.to_string(),
+            reversed,
+            exists_in_branch,
+            exists_in_current,
+            status: "missing_both".into(),
+            diff: parse_unified_diff(&rel_slash, ""),
+        });
+    }
+
+    let raw_diff = if source_str == "workingTree" {
+        if !exists_in_branch && exists_in_current {
+            let null_path = if cfg!(target_os = "windows") {
+                "NUL"
+            } else {
+                "/dev/null"
+            };
+            let mut args = vec![
+                "diff".into(),
+                "--no-index".into(),
+                format!("-U{context_lines}"),
+            ];
+            if ignore_whitespace {
+                args.push("-w".into());
+            }
+            args.push("--".into());
+            if reversed {
+                args.push(rel_slash.clone());
+                args.push(null_path.into());
+            } else {
+                args.push(null_path.into());
+                args.push(rel_slash.clone());
+            }
+            let out = runner
+                .run(RunOptions {
+                    cwd: Some(repo_path),
+                    args,
+                    allow_nonzero: true,
+                    non_interactive: true,
+                    ..Default::default()
+                })
+                .await?;
+            if out.code > 1 {
+                return Err(AppError::GitCommand {
+                    code: out.code,
+                    stderr: out.stderr,
+                });
+            }
+            out.stdout_str()
+        } else {
+            let mut args = vec!["diff".into(), format!("-U{context_lines}")];
+            if ignore_whitespace {
+                args.push("-w".into());
+            }
+            if reversed {
+                args.push("-R".into());
+            }
+            args.push(branch_oid.clone());
+            args.push("--".into());
+            args.push(rel_slash.clone());
+            let out = runner.run_args(repo_path, args).await?;
+            out.stdout_str()
+        }
+    } else {
+        let right_oid = match head_oid {
+            Some(oid) => oid,
+            None => empty_tree_oid(runner, repo_path).await?,
+        };
+        let mut args = vec!["diff".into(), format!("-U{context_lines}")];
+        if ignore_whitespace {
+            args.push("-w".into());
+        }
+        if reversed {
+            args.push(right_oid);
+            args.push(branch_oid.clone());
+        } else {
+            args.push(branch_oid.clone());
+            args.push(right_oid);
+        }
+        args.push("--".into());
+        args.push(rel_slash.clone());
+        let out = runner.run_args(repo_path, args).await?;
+        out.stdout_str()
+    };
+
+    let diff = parse_unified_diff(&rel_slash, &raw_diff);
+    let status = if !exists_in_branch && exists_in_current {
+        "only_in_current"
+    } else if exists_in_branch && !exists_in_current {
+        "only_in_branch"
+    } else if !diff.is_binary && diff.hunks.is_empty() {
+        "identical"
+    } else {
+        "modified"
+    };
+
+    Ok(FileBranchDiffResult {
+        file_path: rel_slash,
+        branch_rev: valid_branch.to_string(),
+        branch_oid,
+        branch_short_oid,
+        source: source_str.to_string(),
+        reversed,
+        exists_in_branch,
+        exists_in_current,
+        status: status.into(),
+        diff,
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,7 +1,8 @@
 use gitman_lib::git::env::discover_git;
 use gitman_lib::git::gix_reader::{
-    compare_commits, get_compare_file_diff, get_file_history, inspect_repo_dirs, list_repo_files,
-    load_history_page, read_working_file, write_working_file, HistoryQuery,
+    compare_commits, get_compare_file_diff, get_file_branch_diff, get_file_history,
+    inspect_repo_dirs, list_repo_files, load_history_page, read_working_file, write_working_file,
+    HistoryQuery,
 };
 use gitman_lib::git::ops_conflict::{detect_operation_state, get_conflict_content, resolve_conflict};
 use gitman_lib::git::ops_rebase::{
@@ -1442,4 +1443,257 @@ async fn read_and_write_working_file_safely() {
 
     let _ = std::fs::remove_dir_all(&repo);
     let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[tokio::test]
+async fn file_branch_diff_across_worktree_head_and_edge_cases() {
+    let repo = temp_repo_dir("file-branch-diff");
+    let runner = init_repo_with_commit(&repo).await;
+
+    // Seed baseline files on `main`
+    std::fs::write(repo.join("shared.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    std::fs::write(repo.join("same.txt"), "unchanged\n").unwrap();
+    std::fs::write(repo.join("only_main.txt"), "main-only-line\n").unwrap();
+    std::fs::write(repo.join("blob.bin"), [0u8, 1, 2, 3, 4]).unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "seed baseline", false, false, true)
+        .await
+        .unwrap();
+
+    // Branch off to `feat/file-diff`
+    create_branch(&runner, &repo, "feat/file-diff", None, true)
+        .await
+        .unwrap();
+
+    // Committed changes on `feat/file-diff`
+    std::fs::write(repo.join("shared.txt"), "alpha\n  beta  \ngamma-committed\n").unwrap();
+    std::fs::write(repo.join("only_feat.txt"), "feat-a\nfeat-b\n").unwrap();
+    std::fs::write(repo.join("blob.bin"), [0u8, 1, 9, 9, 4]).unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "feat edits", false, false, true)
+        .await
+        .unwrap();
+
+    // Uncommitted working-tree edit on `shared.txt` + untracked file
+    std::fs::write(
+        repo.join("shared.txt"),
+        "alpha\n  beta  \ngamma-committed\nworktree-extra\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("untracked_new.txt"), "u1\nu2\n").unwrap();
+
+    // 1. Working tree vs `main` includes uncommitted line
+    let wt_res = get_file_branch_diff(
+        &runner,
+        &repo,
+        "shared.txt",
+        "main",
+        "workingTree",
+        false,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(wt_res.status, "modified");
+    assert!(wt_res.exists_in_branch && wt_res.exists_in_current);
+    assert_eq!(wt_res.branch_short_oid.len(), 7);
+    assert!(wt_res.diff.raw_diff.contains("+worktree-extra"));
+    assert!(wt_res.diff.raw_diff.contains("+gamma-committed"));
+    assert!(wt_res.diff.raw_diff.contains("-gamma"));
+
+    // 2. Reversed working tree vs `main` swaps additions & deletions
+    let rev_res = get_file_branch_diff(
+        &runner,
+        &repo,
+        "shared.txt",
+        "main",
+        "workingTree",
+        true,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rev_res.status, "modified");
+    assert!(rev_res.reversed);
+    assert!(rev_res.diff.raw_diff.contains("-worktree-extra"));
+    assert!(rev_res.diff.raw_diff.contains("+gamma"));
+
+    // 3. HEAD vs `main` excludes uncommitted `worktree-extra`
+    let head_res = get_file_branch_diff(
+        &runner,
+        &repo,
+        "shared.txt",
+        "main",
+        "head",
+        false,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(head_res.status, "modified");
+    assert!(!head_res.diff.raw_diff.contains("worktree-extra"));
+    assert!(head_res.diff.raw_diff.contains("+gamma-committed"));
+
+    // 4. Ignore whitespace (`-w`) drops whitespace-only change on `beta`
+    let head_ws = get_file_branch_diff(
+        &runner,
+        &repo,
+        "shared.txt",
+        "main",
+        "head",
+        false,
+        true,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(head_ws.status, "modified");
+    assert!(!head_ws.diff.raw_diff.contains("-beta"));
+    assert!(head_ws.diff.raw_diff.contains("+gamma-committed"));
+
+    // 5. Identical file returns `identical` with empty hunks
+    let same_res = get_file_branch_diff(
+        &runner,
+        &repo,
+        "same.txt",
+        "main",
+        "workingTree",
+        false,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(same_res.status, "identical");
+    assert!(same_res.diff.hunks.is_empty());
+
+    // 6. Tracked file only on current branch returns `only_in_current` with full additions
+    let only_cur_tracked = get_file_branch_diff(
+        &runner,
+        &repo,
+        "only_feat.txt",
+        "main",
+        "workingTree",
+        false,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(only_cur_tracked.status, "only_in_current");
+    assert!(!only_cur_tracked.exists_in_branch && only_cur_tracked.exists_in_current);
+    assert_eq!(only_cur_tracked.diff.additions, 2);
+    assert_eq!(only_cur_tracked.diff.deletions, 0);
+
+    // 7. Untracked file in workingTree returns `only_in_current` (both normal & reversed)
+    let untracked_wt = get_file_branch_diff(
+        &runner,
+        &repo,
+        "untracked_new.txt",
+        "main",
+        "workingTree",
+        false,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(untracked_wt.status, "only_in_current");
+    assert_eq!(untracked_wt.diff.additions, 2);
+
+    let untracked_wt_rev = get_file_branch_diff(
+        &runner,
+        &repo,
+        "untracked_new.txt",
+        "main",
+        "workingTree",
+        true,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(untracked_wt_rev.status, "only_in_current");
+    assert_eq!(untracked_wt_rev.diff.deletions, 2);
+
+    // 8. Untracked file compared via HEAD returns `missing_both`
+    let untracked_head = get_file_branch_diff(
+        &runner,
+        &repo,
+        "untracked_new.txt",
+        "main",
+        "head",
+        false,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(untracked_head.status, "missing_both");
+    assert!(!untracked_head.exists_in_branch && !untracked_head.exists_in_current);
+
+    // 9. File existing only in target branch when comparing HEAD returns `only_in_branch`
+    std::fs::remove_file(repo.join("only_main.txt")).unwrap();
+    stage_all(&runner, &repo).await.unwrap();
+    commit(&runner, &repo, "delete only_main", false, false, true)
+        .await
+        .unwrap();
+    let only_branch_head = get_file_branch_diff(
+        &runner,
+        &repo,
+        "only_main.txt",
+        "main",
+        "head",
+        false,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(only_branch_head.status, "only_in_branch");
+    assert!(only_branch_head.exists_in_branch && !only_branch_head.exists_in_current);
+    assert_eq!(only_branch_head.diff.deletions, 1);
+
+    // 10. Binary file diff detected accurately
+    let bin_diff = get_file_branch_diff(
+        &runner,
+        &repo,
+        "blob.bin",
+        "main",
+        "workingTree",
+        false,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(bin_diff.status, "modified");
+    assert!(bin_diff.diff.is_binary);
+
+    // 11. Security & input validation
+    assert!(
+        get_file_branch_diff(&runner, &repo, "../escape.txt", "main", "workingTree", false, false, 3)
+            .await
+            .is_err()
+    );
+    assert!(
+        get_file_branch_diff(&runner, &repo, "shared.txt", "--all", "workingTree", false, false, 3)
+            .await
+            .is_err()
+    );
+    assert!(
+        get_file_branch_diff(&runner, &repo, "shared.txt", "main", "invalid", false, false, 3)
+            .await
+            .is_err()
+    );
+    assert!(
+        get_file_branch_diff(&runner, &repo, "shared.txt", "no-such-branch", "workingTree", false, false, 3)
+            .await
+            .is_err()
+    );
+
+    let _ = std::fs::remove_dir_all(&repo);
 }

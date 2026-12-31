@@ -531,3 +531,25 @@ export interface WorkingFileContent {
   isBinary: boolean;
   truncated: boolean;
 }
+
+export type FileBranchCompareSource = "workingTree" | "head";
+
+export type FileBranchDiffStatus =
+  | "modified"
+  | "identical"
+  | "only_in_current"
+  | "only_in_branch"
+  | "missing_both";
+
+export interface FileBranchDiffResult {
+  filePath: string;
+  branchRev: string;
+  branchOid: string;
+  branchShortOid: string;
+  source: FileBranchCompareSource;
+  reversed: boolean;
+  existsInBranch: boolean;
+  existsInCurrent: boolean;
+  status: FileBranchDiffStatus;
+  diff: ParsedDiff;
+}

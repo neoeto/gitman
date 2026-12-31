@@ -106,7 +106,8 @@ export default function App() {
     activeView() === "conflict" && conflictMaximized();
   const isFullScreenWorkbench = () =>
     isConflictFullScreen() ||
-    ((activeView() === "changes" || activeView() === "history") && diffMaximized());
+    ((activeView() === "changes" || activeView() === "history" || activeView() === "files") &&
+      diffMaximized());
 
   const sidebarPhase = createSlideState(
     () => !(sidebarCollapsed() || isFullScreenWorkbench()),
@@ -134,7 +135,7 @@ export default function App() {
     if (v !== "conflict" && !mountedViews()[v]) {
       setMountedViews((prev) => ({ ...prev, [v]: true }));
     }
-    if (v !== "changes" && v !== "history" && diffMaximized()) {
+    if (v !== "changes" && v !== "history" && v !== "files" && diffMaximized()) {
       setDiffMaximized(false);
     }
   });

@@ -12,6 +12,8 @@ import type {
   DiscoveredRepo,
   DropCommitsResult,
   EditCommitMessageInfo,
+  FileBranchCompareSource,
+  FileBranchDiffResult,
   FileHistoryPage,
   GitAuthInput,
   GitEnvInfo,
@@ -287,6 +289,24 @@ export const ipc = {
       filePath,
       origPath,
       mode,
+      ignoreWhitespace,
+      contextLines,
+    }),
+  getFileBranchDiff: (
+    repoPath: string,
+    filePath: string,
+    branchRev: string,
+    source: FileBranchCompareSource,
+    reversed: boolean,
+    ignoreWhitespace: boolean,
+    contextLines = 3
+  ) =>
+    invoke<FileBranchDiffResult>("get_file_branch_diff", {
+      repoPath,
+      filePath,
+      branchRev,
+      source,
+      reversed,
       ignoreWhitespace,
       contextLines,
     }),

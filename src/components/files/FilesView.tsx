@@ -3,8 +3,10 @@ import { createVirtualizer } from "@tanstack/solid-virtual";
 import type { Language } from "@codemirror/language";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   CaseSensitive,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -19,7 +21,11 @@ import {
   Folder,
   FolderOpen,
   FolderTree,
+  GitBranch,
+  GitCompareArrows,
+  Globe,
   History,
+  Info,
   Loader2,
   Pencil,
   Redo2,
@@ -43,7 +49,13 @@ import {
 import { getCachedLanguage, loadLanguage } from "@/lib/langLoader";
 import { highlightCodeLines } from "@/lib/syntaxHighlight";
 import { searchLines } from "@/lib/textSearch";
-import type { RepoFileEntry, WorkingFileContent } from "@/lib/types";
+import type {
+  DiffContextSource,
+  FileBranchCompareSource,
+  FileBranchDiffResult,
+  RepoFileEntry,
+  WorkingFileContent,
+} from "@/lib/types";
 import {
   activeRepoPath,
   activeView,
@@ -52,6 +64,7 @@ import {
   attachSheen,
   blameTarget,
   cloneModalOpen,
+  diffMaximized,
   fileHistoryTarget,
   handleError,
   loadHistory,
@@ -60,13 +73,16 @@ import {
   paletteOpen,
   prefs,
   rebaseModalOnto,
+  refs,
   refreshStatusAndOp,
   remotesModal,
   repoStatus,
+  resolveRemoteRefForLocal,
   scanModalOpen,
   setActiveConflictFile,
   setActiveView,
   setBlameTarget,
+  setDiffMaximized,
   setFileHistoryTarget,
   setHistoryFileFilter,
   settingsOpen,
@@ -84,7 +100,9 @@ import {
   updateLayout,
 } from "@/stores/layoutStore";
 import { ResizeHandle } from "@/components/common/ResizeHandle";
+import { GlassSelect, type GlassSelectOption } from "@/components/common/GlassSelect";
 import { HighlightedLine } from "@/components/common/HighlightedLine";
+import { HunkDiffViewer } from "@/components/diff/HunkDiffViewer";
 import {
   ContextMenu,
   type ContextMenuEntry,
@@ -184,6 +202,14 @@ export function FilesView() {
   const [viewerSearchRegex, setViewerSearchRegex] = createSignal(false);
   const [activeMatchIdx, setActiveMatchIdx] = createSignal(0);
 
+  // Inline branch diff compare state
+  const [compareBranch, setCompareBranch] = createSignal<string | null>(null);
+  const [lastCompareBranch, setLastCompareBranch] = createSignal<string | null>(null);
+  const [compareSource, setCompareSource] = createSignal<FileBranchCompareSource>("workingTree");
+  const [compareReversed, setCompareReversed] = createSignal(false);
+  const [branchDiff, setBranchDiff] = createSignal<FileBranchDiffResult | null>(null);
+  const [loadingBranchDiff, setLoadingBranchDiff] = createSignal(false);
+
   const [fileMenu, setFileMenu] = createSignal<{
     entry: RepoFileEntry;
     x: number;
@@ -199,9 +225,12 @@ export function FilesView() {
   let listSeq = 0;
   let fileSeq = 0;
   let langSeq = 0;
+  let branchDiffSeq = 0;
   let staleWhileHidden = false;
 
   const isDirty = createMemo(() => editing() && draftContent() !== baselineContent());
+  const compareActive = createMemo(() => compareBranch() !== null);
+  const isDiffFullscreen = createMemo(() => compareActive() && diffMaximized());
 
   const canEditCurrentFile = createMemo(() => {
     const data = fileData();
@@ -210,7 +239,7 @@ export function FilesView() {
 
   const canSearchCurrentFile = createMemo(() => {
     const data = fileData();
-    return !!data && !data.isBinary && !loadingFile();
+    return !compareActive() && !!data && !data.isBinary && !loadingFile();
   });
 
   const hasOpenAppModal = () =>
@@ -340,6 +369,8 @@ export function FilesView() {
           resetEditState();
           setSelectedPath(null);
           setFileData(null);
+          setBranchDiff(null);
+          if (diffMaximized()) setDiffMaximized(false);
         }
       } else if (cur && externalDeleted()) {
         setExternalDeleted(false);
@@ -438,9 +469,199 @@ export function FilesView() {
     await openFile(path);
   };
 
+  const otherLocalBranches = createMemo(() =>
+    refs().filter((r) => r.kind === "local" && !r.isHead)
+  );
+  const allRemoteBranches = createMemo(() =>
+    refs().filter((r) => r.kind === "remote")
+  );
+  const matchedUpstreamRef = createMemo(() =>
+    resolveRemoteRefForLocal(repoStatus()?.branch)
+  );
+
+  const hasComparableBranches = createMemo(
+    () => otherLocalBranches().length > 0 || allRemoteBranches().length > 0
+  );
+
+  const compareBranchOptions = createMemo<GlassSelectOption<string>[]>(() => {
+    const opts: GlassSelectOption<string>[] = [];
+    const seen = new Set<string>();
+    const upstream = matchedUpstreamRef();
+
+    for (const r of otherLocalBranches()) {
+      seen.add(r.name);
+      opts.push({
+        value: r.name,
+        label: r.name,
+        hint: r.oid.slice(0, 7),
+      });
+    }
+    for (const r of allRemoteBranches()) {
+      seen.add(r.name);
+      const shortOid = r.oid.slice(0, 7);
+      opts.push({
+        value: r.name,
+        label: r.name,
+        color: "var(--purple)",
+        hint:
+          r.name === upstream
+            ? `${t("filesCompareUpstreamBadge")} · ${shortOid}`
+            : shortOid,
+      });
+    }
+
+    const activeBr = compareBranch();
+    if (activeBr && !seen.has(activeBr)) {
+      const refItem = refs().find(
+        (r) => (r.kind === "local" || r.kind === "remote") && r.name === activeBr
+      );
+      opts.unshift({
+        value: activeBr,
+        label: activeBr,
+        color: refItem?.kind === "remote" ? "var(--purple)" : undefined,
+        hint: refItem ? refItem.oid.slice(0, 7) : undefined,
+      });
+    }
+    return opts;
+  });
+
+  const pickDefaultCompareBranch = (): string | null => {
+    const locals = otherLocalBranches();
+    const remotes = allRemoteBranches();
+    const allNames = new Set([
+      ...locals.map((r) => r.name),
+      ...remotes.map((r) => r.name),
+    ]);
+
+    const prev = lastCompareBranch();
+    if (prev && allNames.has(prev)) return prev;
+
+    const upstream = matchedUpstreamRef();
+    if (upstream && allNames.has(upstream)) return upstream;
+
+    for (const preferred of ["main", "master", "origin/main", "origin/master"]) {
+      if (allNames.has(preferred)) return preferred;
+    }
+
+    return locals[0]?.name ?? remotes[0]?.name ?? null;
+  };
+
+  const exitCompareMode = () => {
+    branchDiffSeq++;
+    setCompareBranch(null);
+    setBranchDiff(null);
+    setLoadingBranchDiff(false);
+    if (diffMaximized()) setDiffMaximized(false);
+  };
+
+  const loadBranchDiff = async (
+    repoPath: string,
+    filePath: string,
+    branchRev: string,
+    source: FileBranchCompareSource,
+    reversed: boolean,
+    opts?: { silent?: boolean }
+  ) => {
+    const seq = ++branchDiffSeq;
+    const silent = !!opts?.silent && branchDiff()?.filePath === filePath;
+    if (!silent) setLoadingBranchDiff(true);
+    try {
+      const res = await ipc.getFileBranchDiff(
+        repoPath,
+        filePath,
+        branchRev,
+        source,
+        reversed,
+        prefs().ignoreWhitespace,
+        3
+      );
+      if (
+        seq === branchDiffSeq &&
+        activeRepoPath() === repoPath &&
+        selectedPath() === filePath &&
+        compareBranch() === branchRev
+      ) {
+        setBranchDiff(res);
+      }
+    } catch (err) {
+      if (seq === branchDiffSeq && !silent) {
+        setBranchDiff(null);
+        handleError(err);
+      }
+    } finally {
+      if (seq === branchDiffSeq) setLoadingBranchDiff(false);
+    }
+  };
+
+  const startCompareFileWithBranch = async (filePath: string, branchName: string) => {
+    if (filePath !== selectedPath()) {
+      if (editing() && isDirty()) {
+        const ok = await confirmDialog({
+          title: t("filesUnsavedTitle"),
+          description: t("filesUnsavedSwitchDesc"),
+          detail: selectedPath() ?? undefined,
+          confirmLabel: t("filesDiscardUnsavedConfirm"),
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      resetEditState();
+      setViewerSearchOpen(false);
+      setLastCompareBranch(branchName);
+      setCompareBranch(branchName);
+      await openFile(filePath);
+      return;
+    }
+
+    if (editing()) {
+      const ok = await exitEditMode();
+      if (!ok) return;
+    }
+    setViewerSearchOpen(false);
+    setLastCompareBranch(branchName);
+    setCompareBranch(branchName);
+  };
+
+  const toggleToolbarCompare = () => {
+    if (compareActive()) {
+      exitCompareMode();
+      return;
+    }
+    const cur = selectedPath();
+    if (!cur) return;
+    const targetBranch = pickDefaultCompareBranch();
+    if (!targetBranch) {
+      notify("info", t("filesCompareNoBranches"));
+      return;
+    }
+    setViewerSearchOpen(false);
+    setLastCompareBranch(targetBranch);
+    setCompareBranch(targetBranch);
+  };
+
+  const compareContextSource = createMemo<DiffContextSource | null>(() => {
+    const res = branchDiff();
+    if (!res) return null;
+    if (res.reversed) {
+      return { kind: "compare", targetOid: res.branchOid, filePath: res.filePath };
+    }
+    if (res.source === "head") {
+      return { kind: "compare", targetOid: "HEAD", filePath: res.filePath };
+    }
+    return { kind: "workingTree", filePath: res.filePath };
+  });
+
+  const compareBlameRev = createMemo<string | null>(() => {
+    const res = branchDiff();
+    if (!res) return null;
+    if (res.reversed) return res.branchOid;
+    return res.source === "head" ? "HEAD" : null;
+  });
+
   const enterEditMode = () => {
     const data = fileData();
     if (!data || data.isBinary || data.truncated || loadingFile()) return;
+    if (compareActive()) exitCompareMode();
     setViewerSearchOpen(false);
     const eol = detectLineEnding(data.content);
     const norm = normalizeLineEndings(data.content);
@@ -532,7 +753,13 @@ export function FilesView() {
     void refreshFiles(p, { silent: true }).then(() => {
       if (activeRepoPath() !== p) return;
       const cur = selectedPath();
-      if (cur) void openFile(cur, { silent: true });
+      if (cur) {
+        void openFile(cur, { silent: true });
+        const br = compareBranch();
+        if (br && compareSource() === "workingTree") {
+          void loadBranchDiff(p, cur, br, "workingTree", compareReversed(), { silent: true });
+        }
+      }
     });
   };
 
@@ -541,6 +768,10 @@ export function FilesView() {
     on(activeRepoPath, (p) => {
       staleWhileHidden = false;
       resetEditState();
+      exitCompareMode();
+      setLastCompareBranch(null);
+      setCompareSource("workingTree");
+      setCompareReversed(false);
       setViewerSearchOpen(false);
       setActiveMatchIdx(0);
       setSelectedPath(null);
@@ -553,6 +784,65 @@ export function FilesView() {
         setFiles([]);
       }
     })
+  );
+
+  // Fetch file-level branch diff whenever compare parameters or selected file change
+  createEffect(
+    on(
+      () =>
+        [
+          activeRepoPath(),
+          selectedPath(),
+          compareBranch(),
+          compareSource(),
+          compareReversed(),
+          prefs().ignoreWhitespace,
+        ] as const,
+      ([p, sp, br, src, rev]) => {
+        if (!p || !sp || !br) {
+          branchDiffSeq++;
+          setBranchDiff(null);
+          setLoadingBranchDiff(false);
+          return;
+        }
+        void loadBranchDiff(p, sp, br, src, rev);
+      }
+    )
+  );
+
+  // Refresh branch diff when target branch OID or HEAD OID changes, or exit if branch is deleted
+  const trackedCompareBranchOid = createMemo(() => {
+    const br = compareBranch();
+    if (!br) return null;
+    const all = refs();
+    if (all.length === 0) return undefined;
+    const found = all.find(
+      (r) => (r.kind === "local" || r.kind === "remote") && r.name === br
+    );
+    return found ? found.oid : "__MISSING__";
+  });
+
+  createEffect(
+    on(
+      () => [trackedCompareBranchOid(), repoStatus()?.headOid] as const,
+      ([branchOid]) => {
+        const p = activeRepoPath();
+        const sp = selectedPath();
+        const br = compareBranch();
+        if (!p || !sp || !br) return;
+        if (branchOid === "__MISSING__") {
+          exitCompareMode();
+          notify("info", t("filesCompareBranchDeleted", { branch: br }));
+          return;
+        }
+        const curDiff = branchDiff();
+        const branchMoved = !!branchOid && !!curDiff && curDiff.branchOid !== branchOid;
+        if (branchMoved || compareSource() === "head") {
+          void loadBranchDiff(p, sp, br, compareSource(), compareReversed(), { silent: true });
+        }
+      },
+      { defer: true }
+    )
   );
 
   // Scoped keyboard shortcuts for Files view (Cmd/Ctrl+E edit, Cmd/Ctrl+S save, Cmd/Ctrl+F find in viewer)
@@ -570,6 +860,20 @@ export function FilesView() {
           e.preventDefault();
           e.stopPropagation();
           closeViewerSearch();
+        } else if (
+          !editing() &&
+          compareActive() &&
+          fileMenu() === null &&
+          !hasOpenAppModal() &&
+          !document.querySelector(".glass-select-menu")
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (diffMaximized()) {
+            setDiffMaximized(false);
+          } else {
+            exitCompareMode();
+          }
         }
         return;
       }
@@ -860,10 +1164,45 @@ export function FilesView() {
             setActiveView("history");
             void loadHistory(true);
           },
-        },
-        { kind: "separator" }
+        }
       );
     }
+
+    const upstream = matchedUpstreamRef();
+    const compareBranchItems: ContextMenuEntry[] = [];
+    for (const local of otherLocalBranches()) {
+      compareBranchItems.push({
+        kind: "item",
+        label: local.name,
+        icon: <GitBranch size={12} class="opacity-75" />,
+        onSelect: () => void startCompareFileWithBranch(entry.path, local.name),
+      });
+    }
+    if (otherLocalBranches().length > 0 && allRemoteBranches().length > 0) {
+      compareBranchItems.push({ kind: "separator" });
+    }
+    for (const rem of allRemoteBranches()) {
+      compareBranchItems.push({
+        kind: "item",
+        label: rem.name,
+        icon: <Globe size={12} style={{ color: "var(--purple)" }} />,
+        badge: rem.name === upstream ? t("filesCompareUpstreamBadge") : undefined,
+        onSelect: () => void startCompareFileWithBranch(entry.path, rem.name),
+      });
+    }
+    items.push(
+      {
+        kind: "submenu",
+        label: t("compareWithBranch"),
+        icon: <GitCompareArrows size={13} style={{ color: "var(--accent)" }} />,
+        disabled: compareBranchItems.length === 0,
+        searchable: true,
+        searchPlaceholder: t("compareSearchBranchPlaceholder"),
+        emptyText: t("compareNoMatchingBranches"),
+        items: compareBranchItems,
+      },
+      { kind: "separator" }
+    );
 
     items.push(
       {
@@ -897,6 +1236,7 @@ export function FilesView() {
   return (
     <div ref={containerRef} class="flex h-full min-h-0 overflow-hidden">
       {/* Left: Checked-out File Directory Tree */}
+      <Show when={!isDiffFullscreen()}>
       <div
         class="glass-panel flex shrink-0 flex-col overflow-hidden rounded-2xl"
         style={{ width: `${layout.filesLeftWidth}px` }}
@@ -942,7 +1282,13 @@ export function FilesView() {
                 void refreshFiles(p).then(() => {
                   if (activeRepoPath() !== p) return;
                   const cur = selectedPath();
-                  if (cur) void openFile(cur, { silent: true });
+                  if (cur) {
+                    void openFile(cur, { silent: true });
+                    const br = compareBranch();
+                    if (br) {
+                      void loadBranchDiff(p, cur, br, compareSource(), compareReversed());
+                    }
+                  }
                 });
               }}
             >
@@ -1149,6 +1495,7 @@ export function FilesView() {
         }}
         onReset={() => resetLayoutKey("filesLeftWidth")}
       />
+      </Show>
 
       {/* Right: Syntax-highlighted File Content Viewer */}
       <div class="glass-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
@@ -1233,6 +1580,27 @@ export function FilesView() {
                           <span>{t("filesEdit")}</span>
                         </button>
                       </Show>
+                      <button
+                        type="button"
+                        class={`glass-btn !py-1 !px-2 text-[11.5px] ${
+                          compareActive() ? "!border-[var(--accent)]" : ""
+                        }`}
+                        style={
+                          compareActive()
+                            ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                            : undefined
+                        }
+                        disabled={!compareActive() && !hasComparableBranches()}
+                        title={
+                          hasComparableBranches() || compareActive()
+                            ? t("filesCompareBranchHint")
+                            : t("filesCompareNoBranches")
+                        }
+                        onClick={toggleToolbarCompare}
+                      >
+                        <GitCompareArrows size={12.5} />
+                        <span>{t("filesCompareBranch")}</span>
+                      </button>
                       <Show when={currentFileGitStatus() && currentFileGitStatus() !== "conflicted"}>
                         <button
                           type="button"
@@ -1276,7 +1644,7 @@ export function FilesView() {
                           <span>{t("blame")}</span>
                         </button>
                       </Show>
-                      <Show when={fileData() && !fileData()!.isBinary}>
+                      <Show when={!compareActive() && fileData() && !fileData()!.isBinary}>
                         <button
                           type="button"
                           class={`glass-btn !p-1.5 ${
@@ -1400,7 +1768,160 @@ export function FilesView() {
                 </Show>
               </div>
 
-              <Show when={fileData()?.truncated}>
+              <Show when={!editing() && compareActive()}>
+                {(() => {
+                  const BranchSideControl = (sideProps: { badge: string; isBase: boolean }) => (
+                    <div class="flex min-w-0 items-center gap-1.5">
+                      <span
+                        class="shrink-0 rounded px-1.5 py-[1px] font-mono text-[9.5px] font-bold tracking-wide"
+                        style={{
+                          background: sideProps.isBase
+                            ? "var(--purple-soft)"
+                            : "var(--accent-soft)",
+                          color: sideProps.isBase ? "var(--purple)" : "var(--accent)",
+                        }}
+                      >
+                        {sideProps.badge}
+                      </span>
+                      <GlassSelect
+                        size="xs"
+                        searchable
+                        minMenuWidth={240}
+                        class="min-w-[148px] max-w-[260px] font-mono"
+                        value={compareBranch() ?? ""}
+                        options={compareBranchOptions()}
+                        searchPlaceholder={t("compareSearchBranchPlaceholder")}
+                        emptyText={t("compareNoMatchingBranches")}
+                        onChange={(val) => {
+                          setLastCompareBranch(val);
+                          setCompareBranch(val);
+                        }}
+                      />
+                      <Show when={branchDiff()?.branchShortOid}>
+                        {(oid) => (
+                          <span class="hidden shrink-0 font-mono text-[10.5px] text-[var(--text-muted)] md:inline">
+                            {oid()}
+                          </span>
+                        )}
+                      </Show>
+                    </div>
+                  );
+
+                  const CurrentSideControl = (sideProps: { badge: string; isBase: boolean }) => (
+                    <div class="flex shrink-0 items-center gap-1.5">
+                      <span
+                        class="shrink-0 rounded px-1.5 py-[1px] font-mono text-[9.5px] font-bold tracking-wide"
+                        style={{
+                          background: sideProps.isBase
+                            ? "var(--purple-soft)"
+                            : "var(--accent-soft)",
+                          color: sideProps.isBase ? "var(--purple)" : "var(--accent)",
+                        }}
+                      >
+                        {sideProps.badge}
+                      </span>
+                      <div
+                        class="inline-flex items-center rounded-lg p-0.5 text-[11px]"
+                        style={{ background: "var(--glass-pill-bg)" }}
+                      >
+                        <button
+                          type="button"
+                          class={`rounded-md px-2 py-0.5 cursor-pointer transition-colors ${
+                            compareSource() === "workingTree"
+                              ? "font-semibold"
+                              : "opacity-65 hover:opacity-100"
+                          }`}
+                          style={
+                            compareSource() === "workingTree"
+                              ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                              : undefined
+                          }
+                          title={t("filesCompareWorkingTreeHint")}
+                          onClick={() => setCompareSource("workingTree")}
+                        >
+                          {t("filesCompareWorkingTree")}
+                        </button>
+                        <button
+                          type="button"
+                          class={`rounded-md px-2 py-0.5 font-mono cursor-pointer transition-colors ${
+                            compareSource() === "head"
+                              ? "font-semibold"
+                              : "opacity-65 hover:opacity-100"
+                          }`}
+                          style={
+                            compareSource() === "head"
+                              ? { background: "var(--accent-soft)", color: "var(--accent)" }
+                              : undefined
+                          }
+                          title={
+                            repoStatus()?.branch
+                              ? `${t("filesCompareHeadHint")} (${repoStatus()!.branch})`
+                              : t("filesCompareHeadHint")
+                          }
+                          onClick={() => setCompareSource("head")}
+                        >
+                          {t("filesCompareHead")}
+                        </button>
+                      </div>
+                    </div>
+                  );
+
+                  return (
+                    <div
+                      class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5"
+                      style={{
+                        "border-color": "var(--divider)",
+                        background: "var(--glass-bg-subtle)",
+                      }}
+                    >
+                      <Show
+                        when={!compareReversed()}
+                        fallback={
+                          <>
+                            <CurrentSideControl badge={t("badgeBase")} isBase={true} />
+                            <button
+                              type="button"
+                              class="glass-btn !p-1 shrink-0"
+                              title={t("compareSwap")}
+                              onClick={() => setCompareReversed((v) => !v)}
+                            >
+                              <ArrowLeftRight size={12} />
+                            </button>
+                            <BranchSideControl badge={t("badgeTarget")} isBase={false} />
+                          </>
+                        }
+                      >
+                        <BranchSideControl badge={t("badgeBase")} isBase={true} />
+                        <button
+                          type="button"
+                          class="glass-btn !p-1 shrink-0"
+                          title={t("compareSwap")}
+                          onClick={() => setCompareReversed((v) => !v)}
+                        >
+                          <ArrowLeftRight size={12} />
+                        </button>
+                        <CurrentSideControl badge={t("badgeTarget")} isBase={false} />
+                      </Show>
+
+                      <Show when={loadingBranchDiff()}>
+                        <Loader2 size={11.5} class="shrink-0 animate-spin opacity-60" />
+                      </Show>
+
+                      <button
+                        type="button"
+                        class="glass-btn ml-auto !py-0.5 !px-2 text-[11px] shrink-0"
+                        title={`${t("compareExit")} (Esc)`}
+                        onClick={exitCompareMode}
+                      >
+                        <X size={11.5} />
+                        <span>{t("filesCompareBackToSource")}</span>
+                      </button>
+                    </div>
+                  );
+                })()}
+              </Show>
+
+              <Show when={!compareActive() && fileData()?.truncated}>
                 <div
                   class="shrink-0 border-b px-3 py-1 text-[11px]"
                   style={{
@@ -1462,6 +1983,146 @@ export function FilesView() {
               {/* Content area */}
               <div class="min-h-0 flex-1 overflow-hidden p-2">
                 <Show
+                  when={!compareActive()}
+                  fallback={
+                    <Show
+                      when={!loadingBranchDiff() || branchDiff() !== null}
+                      fallback={
+                        <div class="glass-content flex h-full items-center justify-center gap-2 rounded-xl text-[12px] text-[var(--text-muted)]">
+                          <Loader2 size={15} class="animate-spin" />
+                          <span>
+                            {t("filesCompareLoading", { branch: compareBranch() ?? "" })}
+                          </span>
+                        </div>
+                      }
+                    >
+                      <Show when={branchDiff()}>
+                        {(res) => (
+                          <div class="flex h-full flex-col gap-2 overflow-hidden">
+                            <Show when={res().status === "only_in_current"}>
+                              <div
+                                class="flex shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-[11.5px]"
+                                style={{
+                                  "border-color": "var(--accent-soft)",
+                                  background: "var(--accent-soft)",
+                                  color: "var(--accent)",
+                                }}
+                              >
+                                <Info size={13} class="shrink-0" />
+                                <span>
+                                  {t("filesCompareOnlyInCurrent", { branch: res().branchRev })}
+                                </span>
+                              </div>
+                            </Show>
+
+                            <Show when={res().status === "only_in_branch"}>
+                              <div
+                                class="flex shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-[11.5px]"
+                                style={{
+                                  "border-color": "var(--purple-soft)",
+                                  background: "var(--purple-soft)",
+                                  color: "var(--purple)",
+                                }}
+                              >
+                                <Info size={13} class="shrink-0" />
+                                <span>
+                                  {t("filesCompareOnlyInBranch", {
+                                    branch: res().branchRev,
+                                    source:
+                                      res().source === "head"
+                                        ? t("filesCompareHead")
+                                        : t("filesCompareWorkingTree"),
+                                  })}
+                                </span>
+                              </div>
+                            </Show>
+
+                            <Show
+                              when={
+                                res().status !== "identical" &&
+                                res().status !== "missing_both"
+                              }
+                              fallback={
+                                <div class="glass-content flex flex-1 flex-col items-center justify-center gap-3 rounded-xl p-8 text-center">
+                                  <Show
+                                    when={res().status === "identical"}
+                                    fallback={
+                                      <>
+                                        <Info
+                                          size={30}
+                                          class="opacity-55"
+                                          style={{ color: "var(--warning)" }}
+                                        />
+                                        <div class="max-w-md text-[13px] font-medium">
+                                          {t("filesCompareMissingBoth", {
+                                            branch: res().branchRev,
+                                          })}
+                                        </div>
+                                        <div class="mt-1 flex items-center gap-2">
+                                          <button
+                                            type="button"
+                                            class="glass-btn glass-btn-primary text-[12px]"
+                                            onClick={() => setCompareSource("workingTree")}
+                                          >
+                                            {t("filesCompareSwitchToWorktree")}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            class="glass-btn text-[12px]"
+                                            onClick={exitCompareMode}
+                                          >
+                                            {t("filesCompareBackToSource")}
+                                          </button>
+                                        </div>
+                                      </>
+                                    }
+                                  >
+                                    <CheckCircle2
+                                      size={30}
+                                      class="opacity-70"
+                                      style={{ color: "var(--success)" }}
+                                    />
+                                    <div class="max-w-md text-[13px] font-medium">
+                                      {t("filesCompareIdentical", {
+                                        branch: res().branchRev,
+                                      })}
+                                    </div>
+                                    <Show when={prefs().ignoreWhitespace}>
+                                      <div class="max-w-md text-[11.5px] text-[var(--text-muted)]">
+                                        {t("filesCompareIdenticalWsHint")}
+                                      </div>
+                                    </Show>
+                                    <div class="mt-1 flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        class="glass-btn text-[12px]"
+                                        onClick={exitCompareMode}
+                                      >
+                                        {t("filesCompareBackToSource")}
+                                      </button>
+                                    </div>
+                                  </Show>
+                                </div>
+                              }
+                            >
+                              <div class="min-h-0 flex-1 overflow-hidden">
+                                <HunkDiffViewer
+                                  diff={res().diff}
+                                  contextSource={compareContextSource()}
+                                  blameRev={compareBlameRev()}
+                                  hideFileHistory
+                                  maximized={diffMaximized()}
+                                  onToggleMaximize={() => setDiffMaximized((v) => !v)}
+                                />
+                              </div>
+                            </Show>
+                          </div>
+                        )}
+                      </Show>
+                    </Show>
+                  }
+                >
+                <Show
                   when={!loadingFile()}
                   fallback={
                     <div class="flex h-full items-center justify-center gap-2 text-[12px] text-[var(--text-muted)]">
@@ -1493,6 +2154,16 @@ export function FilesView() {
                                 <FolderOpen size={13} />
                                 <span>{t("revealInFinder")}</span>
                               </button>
+                              <Show when={hasComparableBranches()}>
+                                <button
+                                  type="button"
+                                  class="glass-btn text-[12px]"
+                                  onClick={toggleToolbarCompare}
+                                >
+                                  <GitCompareArrows size={13} />
+                                  <span>{t("filesCompareBranch")}</span>
+                                </button>
+                              </Show>
                               <Show when={selectedEntry()?.tracked ?? true}>
                                 <button
                                   type="button"
@@ -1809,6 +2480,7 @@ export function FilesView() {
                       </Show>
                     )}
                   </Show>
+                </Show>
                 </Show>
               </div>
             </>

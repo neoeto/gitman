@@ -86,6 +86,7 @@ pub fn run() {
             commands::history::get_commit_info,
             commands::history::compare_commits,
             commands::history::get_compare_file_diff,
+            commands::history::get_file_branch_diff,
             commands::history::get_blame,
             commands::history::get_file_history,
             commands::history::read_file_content,

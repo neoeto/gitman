@@ -1,11 +1,13 @@
 use crate::error::AppResult;
 use crate::git::gix_reader::{
     compare_commits as compare_commits_impl, get_commit_detail,
-    get_compare_file_diff as get_compare_file_diff_impl, get_file_blame,
+    get_compare_file_diff as get_compare_file_diff_impl,
+    get_file_branch_diff as get_file_branch_diff_impl, get_file_blame,
     get_file_history as get_file_history_impl, list_repo_files as list_repo_files_impl,
     load_history_page, read_working_file as read_working_file_impl,
     write_working_file as write_working_file_impl, BlameLine, CommitComparison, CommitDetail,
-    FileHistoryPage, HistoryPage, HistoryQuery, RepoFileEntry, WorkingFileContent,
+    FileBranchDiffResult, FileHistoryPage, HistoryPage, HistoryQuery, RepoFileEntry,
+    WorkingFileContent,
 };
 use crate::git::ops_worktree::list_worktrees;
 use crate::git::parse::ParsedDiff;
@@ -89,6 +91,31 @@ pub async fn get_compare_file_diff(
         &file_path,
         orig_path.as_deref(),
         mode.as_deref(),
+        ignore_whitespace,
+        context_lines,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_file_branch_diff(
+    state: State<'_, AppState>,
+    repo_path: String,
+    file_path: String,
+    branch_rev: String,
+    source: String,
+    reversed: bool,
+    ignore_whitespace: bool,
+    context_lines: u32,
+) -> AppResult<FileBranchDiffResult> {
+    let runner = state.runner()?;
+    get_file_branch_diff_impl(
+        &runner,
+        Path::new(&repo_path),
+        &file_path,
+        &branch_rev,
+        &source,
+        reversed,
         ignore_whitespace,
         context_lines,
     )
